@@ -62,7 +62,7 @@ contract SlotRequestTest is SlotTestBase {
     }
 
     function test_DeploysTheSameSlotAsPredict() public {
-        address predicted = factory.predict(creator, merchant, ref1);
+        address predicted = factory.predictRequest(creator, merchant, ref1, 0, address(0), MAX_R, 1, "x", 0);
         assertEq(_request(merchant, ref1, 1, "x", 0), predicted);
         assertEq(Slot(payable(predicted)).merchant(), merchant);
         assertEq(Slot(payable(predicted)).maxReimbursement(), MAX_R);
@@ -104,7 +104,7 @@ contract SlotRequestTest is SlotTestBase {
         _request(address(0), ref1, 1, "x", 0);
         _request(merchant, ref1, 1, "x", 0);
         vm.expectRevert(SlotFactory.ReferenceAlreadyUsed.selector);
-        _request(merchant, ref1, 1, "again", 0);
+        _request(merchant, ref1, 1, "x", 0);
     }
 
     function test_PlainCreateSlotHasNoRequestInfo() public {
@@ -114,7 +114,7 @@ contract SlotRequestTest is SlotTestBase {
     }
 
     function test_EmitsRequestCreated() public {
-        address predicted = factory.predict(creator, merchant, ref1);
+        address predicted = factory.predictRequest(creator, merchant, ref1, 0, address(0), MAX_R, 1_000_000, "Coffee", 0);
         vm.expectEmit(true, true, true, true, address(factory));
         emit SlotFactory.RequestCreated(predicted, creator, merchant, 1_000_000, "Coffee", 0);
         _request(merchant, ref1, 1_000_000, "Coffee", 0);

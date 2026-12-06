@@ -20,7 +20,7 @@ contract SlotForkTest is Test {
     address internal stranger = makeAddr("fork-stranger");
 
     function setUp() public {
-        factory = new SlotFactory(address(new Slot()), TIP, MIN_SWEEP);
+        factory = new SlotFactory(TIP, MIN_SWEEP);
         // On Arc, native gas balance IS USDC (18-dec native view of the 6-dec ERC-20).
         vm.deal(payer, 10 ether); // 10 USDC
     }
@@ -109,7 +109,7 @@ contract SlotForkTest is Test {
 
     function test_Fork_PredictCreateFundSweep() public {
         bytes32 ref = keccak256("fork-order-1");
-        address predicted = factory.predict(address(this), merchant, ref);
+        address predicted = factory.predictRequest(address(this), merchant, ref, 0, address(0), MAX_R, 0, "", 0);
         address slot = factory.createSlot(merchant, ref, 0, address(0), MAX_R);
         assertEq(slot, predicted, "predict != deployed on fork");
 

@@ -25,7 +25,7 @@ contract RecoveryMultiForkTest is Test {
         // Arc testnet: where the request was made.
         vm.createSelectFork(ARC_RPC);
         DeployDeterministic.Deployment memory onArc = new DeployDeterministic().deployAll();
-        address slotOnArc = SlotFactory(onArc.slotFactory).predict(address(this), merchant, ref);
+        address slotOnArc = SlotFactory(onArc.slotFactory).predictRequest(address(this), merchant, ref, 0, address(0), 50_000, 0, "", 0);
 
         // Ethereum Sepolia: where the payer sent USDC by mistake.
         vm.createSelectFork(SEPOLIA_RPC);
@@ -35,7 +35,7 @@ contract RecoveryMultiForkTest is Test {
 
         SlotFactory factory = SlotFactory(onSepolia.slotFactory);
         assertEq(factory.usdc(), address(SEPOLIA_USDC));
-        address slotOnSepolia = factory.predict(address(this), merchant, ref);
+        address slotOnSepolia = factory.predictRequest(address(this), merchant, ref, 0, address(0), 50_000, 0, "", 0);
         assertEq(slotOnSepolia, slotOnArc, "slot address differs across chains");
 
         // The mistake: real Sepolia USDC sent to the Arc slot address.

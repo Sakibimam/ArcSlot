@@ -360,7 +360,7 @@ contract VaultRecoveryTest is SlotVaultTestBase {
 contract VaultAsSlotMerchantTest is SlotVaultTestBase {
     function test_SlotSweepsIntoVaultThenQuantumSafeWithdraw() public {
         SlotVault v = _vault(true);
-        SlotFactory slots = new SlotFactory(address(new Slot()), 2_000, 100_000);
+        SlotFactory slots = new SlotFactory(2_000, 100_000);
         address slot = slots.createSlot(address(v), keccak256("inv-1"), 0, address(0), 50_000);
         usdc.mint(slot, 1_000_000);
 
@@ -383,7 +383,7 @@ contract VaultOwnedSlotBlacklistTest is SlotVaultTestBase {
 
     function setUp() public override {
         super.setUp();
-        slots = new SlotFactory(address(new Slot()), 2_000, 100_000);
+        slots = new SlotFactory(2_000, 100_000);
     }
 
     /// A blacklisted fee wallet no longer strands the vault's money: the vault

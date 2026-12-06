@@ -108,9 +108,22 @@ contract SlotTestBase is Test {
         // storage lives at ARC_USDC, not at the original MockUSDC address.
         usdc = MockUSDC(ARC_USDC);
 
-        // Deploy implementation, then factory with configurable params.
-        Slot impl = new Slot();
-        factory   = new SlotFactory(address(impl), TIP, MIN_SWEEP);
+        // The factory deploys the Slot implementation itself (CREATE at nonce 1).
+        factory = new SlotFactory(TIP, MIN_SWEEP);
+    }
+
+    // The immutable-args blob a createSlot with these terms produces.
+    function _args(address m, bytes32 ref, uint16 feeBps_, address fp, uint256 maxR)
+        internal view returns (bytes memory)
+    {
+        return factory.encodeArgs(m, ref, feeBps_, fp, maxR, 0, 0, "");
+    }
+
+    // The address createSlot with these terms lands on for `creator`.
+    function _predict(address creator, address m, bytes32 ref, uint16 feeBps_, address fp, uint256 maxR)
+        internal view returns (address)
+    {
+        return factory.predict(creator, _args(m, ref, feeBps_, fp, maxR));
     }
 
     function _fund(address to, uint256 amount) internal {
@@ -137,27 +150,44 @@ contract SlotTestBase is Test {
 
 contract PredictTest is SlotTestBase {
     function test_PredictMatchesDeployed() public {
-        address predicted = factory.predict(address(this), merchant, ref1);
+        address predicted = _predict(address(this), merchant, ref1, 100, feeRecipient, MAX_R);
         address deployed  = factory.createSlot(merchant, ref1, 100, feeRecipient, MAX_R);
         assertEq(predicted, deployed, "predict != deployed");
     }
 
     function test_PredictIsIdempotent() public view {
-        assertEq(factory.predict(address(this), merchant, ref1), factory.predict(address(this), merchant, ref1));
+        assertEq(
+            _predict(address(this), merchant, ref1, 0, address(0), MAX_R),
+            _predict(address(this), merchant, ref1, 0, address(0), MAX_R)
+        );
     }
 
     function test_DifferentRefsGiveDifferentAddresses() public view {
-        assertTrue(factory.predict(address(this), merchant, ref1) != factory.predict(address(this), merchant, ref2));
+        assertTrue(
+            _predict(address(this), merchant, ref1, 0, address(0), MAX_R)
+                != _predict(address(this), merchant, ref2, 0, address(0), MAX_R)
+        );
     }
 
     function test_DifferentMerchantsSameRefGiveDifferentAddresses() public {
         address m2 = makeAddr("m2");
-        assertTrue(factory.predict(address(this), merchant, ref1) != factory.predict(address(this), m2, ref1));
+        assertTrue(
+            _predict(address(this), merchant, ref1, 0, address(0), MAX_R)
+                != _predict(address(this), m2, ref1, 0, address(0), MAX_R)
+        );
+    }
+
+    /// v10: the address commits to every term — changing any of the args lands
+    /// somewhere else even for the same (creator, merchant, payRef).
+    function test_DifferentTermsSameRefGiveDifferentAddresses() public view {
+        address a = _predict(address(this), merchant, ref1, 0, address(0), MAX_R);
+        assertTrue(a != _predict(address(this), merchant, ref1, 100, feeRecipient, MAX_R), "fee change");
+        assertTrue(a != _predict(address(this), merchant, ref1, 0, address(0), MAX_R + 1), "cap change");
     }
 
     function testFuzz_PredictNonZero(address m, bytes32 r) public view {
         vm.assume(m != address(0));
-        assertTrue(factory.predict(address(this), m, r) != address(0));
+        assertTrue(_predict(address(this), m, r, 0, address(0), MAX_R) != address(0));
     }
 }
 
@@ -189,18 +219,58 @@ contract CreateSlotRevertTest is SlotTestBase {
     }
 }
 
-contract InitialiseGuardTest is SlotTestBase {
-    function test_InitialiseCannotBeCalledTwice() public {
-        address slot = factory.createSlot(merchant, ref1, 0, address(0), MAX_R);
-        vm.expectRevert(Slot.AlreadyInitialised.selector);
-        Slot(payable(slot)).initialize(ARC_USDC, TIP, MIN_SWEEP, MAX_R, merchant, ref1, 0, address(0));
+/// v10: there is no initializer at all — terms live in the clone's immutable
+/// args and the implementation itself refuses every state-changing call.
+contract ImplementationGuardTest is SlotTestBase {
+    function test_ImplIsDeployedByTheFactoryItself() public view {
+        // Plain CREATE at the factory's first nonce: same impl address wherever
+        // the factory sits at its CREATE2 address.
+        assertEq(factory.implementation(), vm.computeCreateAddress(address(factory), 1));
     }
 
-    function test_InitialiseCannotBeCalledByStranger() public {
-        address slot = factory.createSlot(merchant, ref1, 0, address(0), MAX_R);
-        vm.prank(makeAddr("attacker"));
-        vm.expectRevert(Slot.AlreadyInitialised.selector);
-        Slot(payable(slot)).initialize(ARC_USDC, TIP, MIN_SWEEP, MAX_R, makeAddr("attacker"), ref1, 0, address(0));
+    function test_ImplPointsBackAtFactory() public view {
+        assertEq(Slot(payable(factory.implementation())).factory(), address(factory));
+    }
+
+    function test_ImplSharesConfig() public view {
+        Slot impl = Slot(payable(factory.implementation()));
+        assertEq(impl.tip(), TIP);
+        assertEq(impl.minSweep(), MIN_SWEEP);
+    }
+
+    function test_StateChangingCallsOnImplRevert() public {
+        Slot impl = Slot(payable(factory.implementation()));
+        vm.expectRevert(Slot.NotAClone.selector);
+        impl.sweep();
+        vm.expectRevert(Slot.NotAClone.selector);
+        impl.sweepFor(stranger);
+        vm.expectRevert(Slot.NotAClone.selector);
+        impl.releaseHeldFees();
+        vm.expectRevert(Slot.NotAClone.selector);
+        impl.rescueToken(address(usdc));
+
+        vm.deal(stranger, 1 ether);
+        vm.prank(stranger);
+        (bool ok,) = payable(address(impl)).call{value: 1 ether}("");
+        assertFalse(ok, "impl accepted native value");
+    }
+
+    /// No function can change a clone's terms: every would-be mutator selector
+    /// (the old initialize signature included) simply reverts.
+    function test_TermsCannotBeChanged() public {
+        address slot = factory.createSlot(merchant, ref1, 100, feeRecipient, MAX_R);
+        vm.prank(stranger);
+        (bool ok,) = slot.call(
+            abi.encodeWithSignature(
+                "initialize(address,uint256,uint256,uint256,address,bytes32,uint16,address)",
+                ARC_USDC, TIP, MIN_SWEEP, MAX_R, stranger, ref1, uint16(0), address(0)
+            )
+        );
+        assertFalse(ok, "initialize must not exist");
+        assertEq(Slot(payable(slot)).merchant(), merchant);
+        assertEq(Slot(payable(slot)).feeBps(), 100);
+        assertEq(Slot(payable(slot)).feeRecipient(), feeRecipient);
+        assertEq(Slot(payable(slot)).payRef(), ref1);
     }
 }
 
@@ -445,8 +515,7 @@ contract QuarantineTest is SlotTestBase {
         StrippedMockUSDC stripped = new StrippedMockUSDC();
         vm.etch(ARC_USDC, address(stripped).code);
 
-        Slot  impl2    = new Slot();
-        SlotFactory f2 = new SlotFactory(address(impl2), TIP, MIN_SWEEP);
+        SlotFactory f2 = new SlotFactory(TIP, MIN_SWEEP);
         address slot   = f2.createSlot(merchant, ref1, 0, address(0), MAX_R);
         StrippedMockUSDC(ARC_USDC).mint(slot, 1_000_000);
 
@@ -634,8 +703,7 @@ contract ReimbursementCapTest is SlotTestBase {
 
     function setUp() public override {
         super.setUp();
-        Slot impl = new Slot();
-        factory = new SlotFactory(address(impl), PROD_TIP, PROD_MIN_SWEEP);
+        factory = new SlotFactory(PROD_TIP, PROD_MIN_SWEEP);
     }
 
     function _sweepAs(address who, address slot) internal returns (uint256 got, uint256 gasCost6) {

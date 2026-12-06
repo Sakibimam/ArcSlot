@@ -61,20 +61,27 @@ contract WhiteHatTest is SlotTestBase {
 
     // ── Attacks that must fail ─────────────────────────────────────────────
 
-    /// Re-initialising a deployed slot to redirect its funds.
+    /// Re-initialising a deployed slot to redirect its funds — v10 has no
+    /// initializer at all, so any such call simply reverts.
     function test_Attack_ReinitialiseSlot() public {
         address slot = _slot(0);
         vm.prank(thief);
-        vm.expectRevert(Slot.AlreadyInitialised.selector);
-        Slot(payable(slot)).initialize(address(usdc), 0, 0, type(uint256).max, thief, ref1, 0, address(0));
+        (bool ok,) = slot.call(
+            abi.encodeWithSignature(
+                "initialize(address,uint256,uint256,uint256,address,bytes32,uint16,address)",
+                address(usdc), 0, 0, type(uint256).max, thief, ref1, uint16(0), address(0)
+            )
+        );
+        assertFalse(ok, "a call that rewrites terms must not exist");
+        assertEq(Slot(payable(slot)).merchant(), merchant);
     }
 
-    /// Initialising the shared implementation directly must not affect clones.
-    function test_Attack_InitialiseImplementationDoesNotTouchClones() public {
+    /// Calling the shared implementation directly must not affect clones.
+    function test_Attack_ImplementationCallsDoNotTouchClones() public {
         address slot = _slotFunded(0, 1e6);
         Slot impl = Slot(payable(factory.implementation()));
         vm.prank(thief);
-        try impl.initialize(address(usdc), 0, 0, type(uint256).max, thief, ref1, 0, address(0)) {} catch {}
+        try impl.sweepFor(thief) {} catch {}
         vm.prank(stranger);
         Slot(payable(slot)).sweepFor(stranger);
         assertEq(Slot(payable(slot)).merchant(), merchant);

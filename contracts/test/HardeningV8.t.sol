@@ -157,6 +157,11 @@ contract RecoverSlotTest is SlotTestBase {
     address internal platform = makeAddr("platform");
     address internal constant SEPOLIA_USDC = 0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238;
 
+    function _goOffArc() internal {
+        vm.chainId(11155111);
+        vm.etch(SEPOLIA_USDC, address(usdc).code);
+    }
+
     function test_CreatorIsRecorded() public {
         vm.prank(platform);
         address slot = factory.createSlot(merchant, ref1, 0, address(0), MAX_R);
@@ -164,12 +169,12 @@ contract RecoverSlotTest is SlotTestBase {
     }
 
     function test_AnyoneRedeploysAtTheCreatorsAddressOffArc() public {
-        address onArc = factory.predict(platform, merchant, ref1);
-        vm.chainId(11155111);
-        vm.etch(SEPOLIA_USDC, address(usdc).code);
+        bytes memory args = _args(merchant, ref1, 0, address(0), MAX_R);
+        address onArc = factory.predict(platform, args);
+        _goOffArc();
         MockUSDC(SEPOLIA_USDC).mint(onArc, 50_000); // paid on the wrong chain
         vm.prank(merchant); // the platform is gone; the merchant recovers
-        address slot = factory.recoverSlot(platform, merchant, ref1);
+        address slot = factory.recoverSlot(platform, args);
         assertEq(slot, onArc, "same address as on Arc");
         assertEq(Slot(payable(slot)).feeBps(), 0, "recovery slots never take a fee");
         Slot(payable(slot)).sweep();
@@ -177,16 +182,118 @@ contract RecoverSlotTest is SlotTestBase {
     }
 
     function test_RecoverSlotRefusedOnArc() public {
+        bytes memory args = _args(merchant, ref1, 0, address(0), MAX_R);
         vm.expectRevert(SlotFactory.OnlyOffArc.selector);
-        factory.recoverSlot(platform, merchant, ref1);
+        factory.recoverSlot(platform, args);
     }
 
     function test_RecoverSlotRefusesBlacklistedMerchant() public {
-        vm.chainId(11155111);
-        vm.etch(SEPOLIA_USDC, address(usdc).code);
+        _goOffArc();
         MockUSDC(SEPOLIA_USDC).setBlacklisted(merchant, true);
+        bytes memory args = _args(merchant, ref1, 0, address(0), MAX_R);
         vm.expectRevert(SlotFactory.BlacklistedPayout.selector);
-        factory.recoverSlot(platform, merchant, ref1);
+        factory.recoverSlot(platform, args);
+    }
+
+    function test_RecoverSlotRefusesMalformedArgs() public {
+        _goOffArc();
+        vm.expectRevert();
+        factory.recoverSlot(platform, hex"deadbeef");
+        vm.expectRevert();
+        factory.recoverSlot(platform, "");
+    }
+
+    /// Only canonical abi.encode output is accepted — anything that decodes to
+    /// the same terms but isn't byte-identical reverts MalformedArgs.
+    function test_RecoverSlotRefusesNonCanonicalArgs() public {
+        _goOffArc();
+        bytes memory args = _args(merchant, ref1, 0, address(0), MAX_R);
+
+        // Trailing junk bytes.
+        vm.expectRevert(SlotFactory.MalformedArgs.selector);
+        factory.recoverSlot(platform, bytes.concat(args, hex"00"));
+        vm.expectRevert(SlotFactory.MalformedArgs.selector);
+        factory.predict(platform, bytes.concat(args, hex"00"));
+
+        // Non-canonical dynamic offset: the label tail is moved 64 bytes later,
+        // decode yields the same terms but the blob isn't standard abi.encode.
+        bytes memory withLabel = factory.encodeArgs(merchant, ref1, 0, address(0), MAX_R, 5, 0, "hi");
+        bytes memory bent = new bytes(withLabel.length + 64);
+        for (uint256 i; i < withLabel.length; ++i) bent[i] = withLabel[i];
+        // string offset word (slot 7): 0x100 -> 0x140; length word + tail move with it.
+        bent[7 * 32 + 30] = 0x01; bent[7 * 32 + 31] = 0x40; // offset 0x140
+        bent[0x140 + 31] = bytes1(uint8(2)); // length "hi"
+        bent[0x160] = "h"; bent[0x161] = "i";
+        vm.expectRevert(SlotFactory.MalformedArgs.selector);
+        factory.recoverSlot(platform, bent);
+        vm.expectRevert(SlotFactory.MalformedArgs.selector);
+        factory.predict(platform, bent);
+
+        // Dirty high bits on a narrow field (expiresAt uint64) — decode or
+        // canonical check must revert; either way no slot may be deployed.
+        bytes memory dirty = _args(merchant, ref1, 0, address(0), MAX_R);
+        dirty[6 * 32] = bytes1(0xff); // pad byte above the uint64's low 8 bytes
+        uint256 before = factory.slotCount();
+        vm.expectRevert();
+        factory.recoverSlot(platform, dirty);
+        assertEq(factory.slotCount(), before, "non-canonical args deployed a slot");
+    }
+
+    /// The original request had a fee: on the foreign chain the fee is inert
+    /// and the merchant still receives 100% of the stray payment.
+    function test_RecoveredFeeTermsPayMerchantInFullOffArc() public {
+        bytes memory args = _args(merchant, ref1, 500, feeRecipient, MAX_R);
+        address onArc = factory.predict(platform, args);
+        _goOffArc();
+        MockUSDC(SEPOLIA_USDC).mint(onArc, 60_000);
+        address slot = factory.recoverSlot(platform, args);
+        assertEq(slot, onArc);
+        assertEq(Slot(payable(slot)).feeBps(), 500, "original args kept");
+        Slot(payable(slot)).sweep();
+        assertEq(MockUSDC(SEPOLIA_USDC).balanceOf(merchant), 60_000, "merchant gets 100% off Arc");
+        assertEq(MockUSDC(SEPOLIA_USDC).balanceOf(feeRecipient), 0, "fee is inert off Arc");
+    }
+
+    /// Fuzz: args produced "on Arc" reproduce the same address off Arc, and any
+    /// single-field tamper moves the address.
+    function testFuzz_RecoverSlotRoundTripsAddress(
+        address m, bytes32 ref, uint16 feeBps_, uint256 maxR, uint256 amount_, uint64 expiry_
+    ) public {
+        vm.assume(m != address(0) && m != address(factory) && m != address(this));
+        vm.assume(uint160(m) > 32); // skip precompiles that reject the blacklist probe
+        feeBps_ = uint16(bound(feeBps_, 0, 1000));
+        maxR    = bound(maxR, TIP, 1e12);
+        amount_ = bound(amount_, 0, type(uint256).max - 1);
+        expiry_ = uint64(bound(expiry_, 0, type(uint64).max - 1));
+        address fp = feeBps_ > 0 ? feeRecipient : address(0);
+        bytes memory args = factory.encodeArgs(m, ref, feeBps_, fp, maxR, amount_, expiry_, "");
+        if (m == feeRecipient && feeBps_ > 0) return; // would blacklist-check the fee wallet below
+        vm.assume(!usdc.blacklisted(m));
+
+        address arcAddr = factory.predict(platform, args);
+        _goOffArc();
+        vm.prank(stranger);
+        address slot = factory.recoverSlot(platform, args);
+        assertEq(slot, arcAddr, "recovered address differs");
+
+        // Any tampered field must yield a different address.
+        bytes memory tampered = factory.encodeArgs(m, ref, feeBps_, fp, maxR + 1, amount_, expiry_, "");
+        assertTrue(factory.predict(platform, tampered) != arcAddr, "cap tamper collided");
+        tampered = factory.encodeArgs(m, ref, feeBps_, fp, maxR, amount_ + 1, expiry_, "");
+        assertTrue(factory.predict(platform, tampered) != arcAddr, "amount tamper collided");
+    }
+
+    /// slotArgs is the recovery read path: returns the exact args to replay.
+    function test_SlotArgsRoundTrips() public {
+        vm.prank(platform);
+        address slot = factory.createRequest(merchant, ref1, 250, feeRecipient, MAX_R, 7e6, "Invoice", 0);
+        bytes memory args = factory.slotArgs(slot);
+        assertEq(args, factory.encodeArgs(merchant, ref1, 250, feeRecipient, MAX_R, 7e6, 0, "Invoice"));
+
+        _goOffArc();
+        // On the foreign chain the same factory (same CREATE2 address) would
+        // produce this slot for these args — recovery replays them verbatim.
+        assertEq(factory.predict(platform, args), slot, "args from slotArgs reproduce the address");
     }
 }
 

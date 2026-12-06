@@ -178,7 +178,7 @@ contract StressInvariantTest is Test {
         vm.chainId(5042002);
         vm.etch(ARC_USDC, address(new StrictUSDC()).code);
         usdc = StrictUSDC(ARC_USDC);
-        factory = new SlotFactory(address(new Slot()), 2_000, 100_000);
+        factory = new SlotFactory(2_000, 100_000);
         handler = new Handler(factory, usdc);
         targetContract(address(handler));
     }
@@ -244,7 +244,7 @@ contract StressSimulationTest is Test {
         vm.chainId(5042002);
         vm.etch(ARC_USDC, address(new StrictUSDC()).code);
         usdc = StrictUSDC(ARC_USDC);
-        factory = new SlotFactory(address(new Slot()), 2_000, 100_000);
+        factory = new SlotFactory(2_000, 100_000);
         h = new Handler(factory, usdc);
     }
 

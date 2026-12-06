@@ -4,6 +4,7 @@ pragma solidity ^0.8.20;
 import {IERC20}          from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {SafeERC20}        from "@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol";
 import {ReentrancyGuard}  from "@openzeppelin/contracts/utils/ReentrancyGuard.sol";
+import {Clones}           from "@openzeppelin/contracts/proxy/Clones.sol";
 import {ChainConfig}      from "./ChainConfig.sol";
 
 interface ISlotFactoryStats {
@@ -17,18 +18,18 @@ interface ISlotFactoryStats {
 ///         - USDC is the native gas token AND an ERC-20.  We use ONLY the
 ///           6-decimal ERC-20 view; msg.value is never read.
 ///         - Transfers to address(0) revert on Arc, so all zero-address
-///           paths are rejected at initialisation time.
+///           paths are rejected by the factory before cloning.
 ///         - No SELFDESTRUCT anywhere (would drain the contract's native
 ///           balance and leave a broken address).
 ///         - Nothing is payable.
 ///         - Stranger reimbursement is capped per slot (maxReimbursement);
 ///           Arc gas can swing 1000x, so above the cap sweep() reverts.
 ///
-///         The implementation is deployed once; SlotFactory deploys EIP-1167
-///         minimal proxies and calls initialize() on each clone.  USDC, TIP,
-///         and MIN_SWEEP are supplied at initialisation time so the factory
-///         can be configured per-operator without redeploying the
-///         implementation.
+///         The implementation is deployed by SlotFactory's own constructor
+///         (plain CREATE, so its address is deterministic on every chain).
+///         Clones are EIP-1167 proxies with the slot's terms appended as
+///         immutable arguments — there is no initializer and nothing can
+///         change the terms after deployment.
 contract Slot is ReentrancyGuard {
     using SafeERC20 for IERC20;
 
@@ -45,64 +46,152 @@ contract Slot is ReentrancyGuard {
     /// @dev A collector's reward (gas refund + tip) never exceeds 10% of a sweep.
     uint256 internal constant MAX_REWARD_BPS    = 1_000;
 
-    // ─── Initialisation-time configuration ────────────────────────────────────
+    // ─── Immutable per-implementation configuration ───────────────────────────
+
+    /// @dev The factory that deployed this implementation (records stats).
+    address private immutable FACTORY;
+    /// @dev Flat caller tip in 6-decimal USDC units.
+    uint256 private immutable TIP;
+    /// @dev Minimum gross balance (6-decimal USDC) required before sweep works.
+    uint256 private immutable MIN_SWEEP;
+    /// @dev The implementation's own address: any call that would move funds or
+    ///      write state on the implementation itself reverts NotAClone.
+    address private immutable SELF;
+
+    // ─── Clone immutable arguments ─────────────────────────────────────────────
     //
-    //     These are stored at clone initialisation (not compile time) so that
-    //     a single implementation can serve different chains / operators.
+    //     Appended to every clone's code by the factory (abi.encode — kept
+    //     standard on purpose for decode safety). They commit the slot's terms
+    //     to its CREATE2 address, so nothing here is ever in storage.
 
-    /// @notice ERC-20 USDC token for this slot (6-decimal interface only).
-    IERC20  public usdc;
-
-    /// @notice Flat caller tip in 6-decimal USDC units added on top of the
-    ///         gas reimbursement.  Set by SlotFactory at initialisation.
-    uint256 public tip;
-
-    /// @notice Minimum gross balance (6-decimal USDC) required before
-    ///         sweep() will distribute funds.  Prevents dust sweeps.
-    uint256 public minSweep;
-
-    /// @notice Hard cap (6-decimal USDC) on what a stranger sweeper may be
-    ///         reimbursed. If gas + tip exceeds it, sweep() reverts GasTooHigh
-    ///         rather than letting a ceiling-gas sweep eat the payment.
-    uint256 public maxReimbursement;
-
-    // ─── Slot storage ──────────────────────────────────────────────────────────
-
-    address public merchant;
-    bytes32 public payRef;
-    uint16  public feeBps;
-    address public feeRecipient;
-
-    bool private _initialised;
-
-    // ─── Constructor ───────────────────────────────────────────────────────────
-
-    /// @dev Lock the implementation so it can never be initialised directly.
-    ///      EIP-1167 clones have their own storage and call initialize() on
-    ///      first use; the shared implementation must stay permanently locked
-    ///      so an attacker cannot set themselves as merchant on it.
-    constructor() {
-        _initialised = true;
+    struct Terms {
+        address merchant;
+        bytes32 payRef;
+        uint16  feeBps;
+        address feeRecipient;
+        uint256 maxReimbursement;
+        uint256 amount;      // requested amount for requests, else 0
+        uint64  expiresAt;   // request expiry, else 0
+        string  label;       // request label, else ""
     }
 
-    /// @notice The factory that deployed this slot (records collector stats).
-    address public factory;
+    function _terms() internal view returns (Terms memory t) {
+        (t.merchant, t.payRef, t.feeBps, t.feeRecipient, t.maxReimbursement, t.amount, t.expiresAt, t.label) =
+            abi.decode(
+                Clones.fetchCloneArgs(address(this)),
+                (address, bytes32, uint16, address, uint256, uint256, uint64, string)
+            );
+    }
 
-    /// @dev Set when sweep() finds the merchant blacklisted (or the blacklist
-    ///      probe fails). Funds stay frozen in the slot — nobody can redirect
-    ///      them — until a later sweep succeeds, which clears it.
-    bool public quarantined;
+    // ─── Mutable state (one packed slot) ───────────────────────────────────────
 
-    /// @notice Gross USDC this slot has paid out across all sweeps (6-decimal).
-    ///         Lets a payer or merchant see a request was paid even after the
-    ///         balance has been collected.
-    uint256 public totalCollected;
-    /// @notice Timestamp of the last successful sweep.
-    uint64  public lastCollectedAt;
+    struct State {
+        /// @dev Gross USDC this slot has paid out across all sweeps (6-decimal).
+        uint128 totalCollected;
+        /// @dev Timestamp of the last successful sweep.
+        uint64  lastCollectedAt;
+        /// @dev Set when sweep() finds the merchant blacklisted (or the probe
+        ///      fails). Funds stay frozen — nobody can redirect them.
+        bool    quarantined;
+    }
+    State internal _state;
 
     /// @notice Fees owed to a fee recipient that was blacklisted at sweep time,
     ///         held in this slot until releaseHeldFees() can pay them out.
     uint256 public heldFees;
+
+    // ─── Constructor ───────────────────────────────────────────────────────────
+
+    /// @param _tip      Flat caller bonus in 6-decimal USDC units.
+    /// @param _minSweep Minimum gross balance required to trigger a sweep.
+    constructor(uint256 _tip, uint256 _minSweep) {
+        FACTORY   = msg.sender;
+        TIP       = _tip;
+        MIN_SWEEP = _minSweep;
+        SELF      = address(this);
+    }
+
+    // ─── Views ─────────────────────────────────────────────────────────────────
+
+    /// @notice The factory that deployed this slot (records collector stats).
+    function factory() external view returns (address) {
+        return FACTORY;
+    }
+
+    /// @notice ERC-20 USDC token for this slot (6-decimal interface only).
+    function usdc() public view returns (IERC20) {
+        return IERC20(ChainConfig.usdc());
+    }
+
+    /// @notice Flat caller tip in 6-decimal USDC units.
+    function tip() external view returns (uint256) {
+        return TIP;
+    }
+
+    /// @notice Minimum gross balance required before sweep() distributes.
+    function minSweep() external view returns (uint256) {
+        return MIN_SWEEP;
+    }
+
+    function merchant() external view returns (address) {
+        return _terms().merchant;
+    }
+
+    function payRef() external view returns (bytes32) {
+        return _terms().payRef;
+    }
+
+    function feeBps() external view returns (uint16) {
+        return _terms().feeBps;
+    }
+
+    function feeRecipient() external view returns (address) {
+        return _terms().feeRecipient;
+    }
+
+    /// @notice Hard cap (6-decimal USDC) on what a stranger sweeper may be
+    ///         reimbursed. If gas + tip exceeds it, sweep() reverts GasTooHigh
+    ///         rather than letting a ceiling-gas sweep eat the payment.
+    function maxReimbursement() external view returns (uint256) {
+        return _terms().maxReimbursement;
+    }
+
+    /// @notice Requested amount (6-decimal USDC) for request slots, else 0.
+    function amount() external view returns (uint256) {
+        return _terms().amount;
+    }
+
+    /// @notice Request expiry (0 = never) for request slots, else 0.
+    function expiresAt() external view returns (uint64) {
+        return _terms().expiresAt;
+    }
+
+    /// @notice Request label for request slots, else "".
+    function label() external view returns (string memory) {
+        return _terms().label;
+    }
+
+    /// @notice Gross USDC this slot has paid out across all sweeps (6-decimal).
+    ///         Lets a payer or merchant see a request was paid even after the
+    ///         balance has been collected.
+    function totalCollected() external view returns (uint256) {
+        return _state.totalCollected;
+    }
+
+    /// @notice Timestamp of the last successful sweep.
+    function lastCollectedAt() external view returns (uint64) {
+        return _state.lastCollectedAt;
+    }
+
+    /// @notice True while funds are frozen by a blacklist or probe failure.
+    function quarantined() external view returns (bool) {
+        return _state.quarantined;
+    }
+
+    /// @notice ERC-20 USDC balance of this slot (6-decimal units).
+    function balance() external view returns (uint256) {
+        return usdc().balanceOf(address(this));
+    }
 
     // ─── Events ────────────────────────────────────────────────────────────────
 
@@ -148,11 +237,7 @@ contract Slot is ReentrancyGuard {
 
     // ─── Errors ────────────────────────────────────────────────────────────────
 
-    error AlreadyInitialised();
-    error ZeroMerchant();
-    error ZeroFeeRecipient();
-    error ZeroUSDC();
-    error FeeBpsTooHigh();
+    error NotAClone();
     error NothingToSweep();
     error BelowMinSweep();
     error ZeroRewardTo();
@@ -161,52 +246,6 @@ contract Slot is ReentrancyGuard {
     error NativeNotAccepted();
     error CannotRescueUsdc();
     error FeeRecipientBlocked();
-
-    // ─── Initialiser ───────────────────────────────────────────────────────────
-
-    /// @notice Called exactly once by SlotFactory immediately after cloning.
-    /// @param _usdc         ERC-20 USDC token address (non-zero).
-    /// @param _tip          Flat caller bonus in 6-decimal USDC units.
-    /// @param _minSweep     Minimum gross balance required to trigger a sweep.
-    /// @param _maxReimbursement Cap on a stranger sweeper's reimbursement.
-    /// @param _merchant     Merchant payout address (non-zero).
-    /// @param _payRef       Off-chain payment reference (bytes32).
-    /// @param _feeBps       Fee in basis points (0-1000).
-    /// @param _feeRecipient Fee recipient (non-zero when _feeBps > 0).
-    function initialize(
-        address _usdc,
-        uint256 _tip,
-        uint256 _minSweep,
-        uint256 _maxReimbursement,
-        address _merchant,
-        bytes32 _payRef,
-        uint16  _feeBps,
-        address _feeRecipient
-    ) external {
-        if (_initialised)                                revert AlreadyInitialised();
-        if (_usdc    == address(0))                      revert ZeroUSDC();
-        if (_merchant == address(0))                     revert ZeroMerchant();
-        if (_feeBps > 1000)                              revert FeeBpsTooHigh();
-        if (_feeBps > 0 && _feeRecipient == address(0)) revert ZeroFeeRecipient();
-
-        _initialised  = true;
-        factory       = msg.sender;
-        usdc          = IERC20(_usdc);
-        tip           = _tip;
-        minSweep      = _minSweep;
-        maxReimbursement = _maxReimbursement;
-        merchant      = _merchant;
-        payRef        = _payRef;
-        feeBps        = _feeBps;
-        feeRecipient  = _feeRecipient;
-    }
-
-    // ─── Views ─────────────────────────────────────────────────────────────────
-
-    /// @notice ERC-20 USDC balance of this slot (6-decimal units).
-    function balance() external view returns (uint256) {
-        return usdc.balanceOf(address(this));
-    }
 
     // ─── Sweep ─────────────────────────────────────────────────────────────────
 
@@ -220,6 +259,7 @@ contract Slot is ReentrancyGuard {
     ///
     ///         ReentrancyGuard prevents a reentrant call between transfers.
     function sweep() external nonReentrant {
+        if (address(this) == SELF) revert NotAClone();
         _sweep(msg.sender);
     }
 
@@ -227,10 +267,11 @@ contract Slot is ReentrancyGuard {
     ///         (e.g. SlotFactory.sweepMany) and bots route rewards to the real
     ///         collector instead of the calling contract.
     function sweepFor(address rewardTo) external nonReentrant {
+        if (address(this) == SELF) revert NotAClone();
         if (rewardTo == address(0)) revert ZeroRewardTo();
         // Only claim for yourself (the factory's sweepMany names its real caller):
         // stops griefing collectors via sweepFor(merchant) and leaderboard spoofing.
-        if (rewardTo != msg.sender && msg.sender != factory) revert NotRewardRecipient();
+        if (rewardTo != msg.sender && msg.sender != FACTORY) revert NotRewardRecipient();
         _sweep(rewardTo);
     }
 
@@ -239,26 +280,28 @@ contract Slot is ReentrancyGuard {
         uint256 g0 = gasleft();
 
         // ── Step 2: read balance and enforce minimum ───────────────────────────
-        IERC20  _usdc  = usdc;
+        IERC20  _usdc  = usdc();
         uint256 held   = heldFees;
         uint256 gross  = _usdc.balanceOf(address(this)) - held;
         if (gross == 0)         revert NothingToSweep();
         // Off Arc a Slot only recovers wrong-chain payments: no minimum.
-        if (gross < minSweep && ChainConfig.isArc()) revert BelowMinSweep();
+        if (gross < MIN_SWEEP && ChainConfig.isArc()) revert BelowMinSweep();
 
         // ── Step 3: blacklist check (fail-closed on probe failure) ─────────────
-        address _merchant     = merchant;
-        address _feeRecipient = feeRecipient;
-        uint16  _feeBps       = feeBps;
-        bytes32 _payRef       = payRef;
+        Terms memory t = _terms();
+        // Off Arc a recovered slot is payout-only: fees are inert there, so the
+        // merchant gets 100% even when the original terms named a fee.
+        uint16  _feeBps       = ChainConfig.isArc() ? t.feeBps : 0;
+        address _feeRecipient = t.feeRecipient;
+        bytes32 _payRef       = t.payRef;
 
         // A blacklisted (or unverifiable) merchant freezes the slot: the funds
         // stay here and no one can redirect them.
-        (BlacklistResult m,) = _probeBlacklist(address(_usdc), _merchant);
+        (BlacklistResult m,) = _probeBlacklist(address(_usdc), t.merchant);
         if (m != BlacklistResult.Clear) {
-            quarantined = true;
+            _state.quarantined = true;
             if (m == BlacklistResult.CallFailed) emit QuarantinedCheckFailed(address(this), _payRef);
-            else emit Quarantined(address(this), _payRef, _merchant);
+            else emit Quarantined(address(this), _payRef, t.merchant);
             return;
         }
         // A blacklisted fee wallet must not block the merchant: hold its fee.
@@ -274,10 +317,10 @@ contract Slot is ReentrancyGuard {
 
         // Effects before interactions, and before the gas snapshot below so the
         // collector is refunded for these storage writes too.
-        totalCollected  += gross;
-        lastCollectedAt  = uint64(block.timestamp);
+        _state.totalCollected  += uint128(gross);
+        _state.lastCollectedAt  = uint64(block.timestamp);
         if (holdFee) heldFees = held + fee;
-        if (quarantined) quarantined = false;
+        if (_state.quarantined) _state.quarantined = false;
 
         // ── Step 5: caller reimbursement ───────────────────────────────────────
         //    The merchant sweeping their own slot is not reimbursed (it would
@@ -285,15 +328,15 @@ contract Slot is ReentrancyGuard {
         //    gas — and funds can never be locked by GasTooHigh.
         uint256 reimbursement;
         //    Off Arc gas is not USDC, so there is no USDC gas refund there.
-        if (rewardTo != _merchant && ChainConfig.isArc()) {
+        if (rewardTo != t.merchant && ChainConfig.isArc()) {
             // Record for the public collector leaderboard. Done before the gas
             // measurement ends, so the collector is refunded for it too.
-            ISlotFactoryStats(factory).recordCollect(rewardTo, gross);
-            reimbursement = _gasRefund6(g0, fee > 0 && !holdFee ? 3 : 2) + tip;
+            ISlotFactoryStats(FACTORY).recordCollect(rewardTo, gross);
+            reimbursement = _gasRefund6(g0, fee > 0 && !holdFee ? 3 : 2) + TIP;
 
             // Never pay out short: refuse the sweep until gas drops. Both caps
             // bind: the merchant's own limit and 10% of this payment.
-            if (reimbursement > maxReimbursement) revert GasTooHigh();
+            if (reimbursement > t.maxReimbursement) revert GasTooHigh();
             if (reimbursement * 10_000 > gross * MAX_REWARD_BPS) revert GasTooHigh();
 
             // Taken from net (never from fee), so fee integrity is preserved.
@@ -310,7 +353,7 @@ contract Slot is ReentrancyGuard {
             else _usdc.safeTransfer(_feeRecipient, fee);
         }
         if (net > 0) {
-            _usdc.safeTransfer(_merchant, net);
+            _usdc.safeTransfer(t.merchant, net);
         }
 
         // ── Step 7: event ──────────────────────────────────────────────────────
@@ -323,29 +366,35 @@ contract Slot is ReentrancyGuard {
     ///         time, once it no longer is. Anyone may call; it only ever pays
     ///         the fee recipient fixed at creation.
     function releaseHeldFees() external nonReentrant {
-        uint256 amount = heldFees;
-        if (amount == 0) revert NothingToSweep();
-        (BlacklistResult f,) = _probeBlacklist(address(usdc), feeRecipient);
+        if (address(this) == SELF) revert NotAClone();
+        uint256 amount_ = heldFees;
+        if (amount_ == 0) revert NothingToSweep();
+        IERC20 _usdc = usdc();
+        address _feeRecipient = _terms().feeRecipient;
+        (BlacklistResult f,) = _probeBlacklist(address(_usdc), _feeRecipient);
         if (f != BlacklistResult.Clear) revert FeeRecipientBlocked();
         heldFees = 0;
-        usdc.safeTransfer(feeRecipient, amount);
-        emit HeldFeesReleased(address(this), feeRecipient, amount);
+        _usdc.safeTransfer(_feeRecipient, amount_);
+        emit HeldFeesReleased(address(this), _feeRecipient, amount_);
     }
 
     /// @notice Send any non-USDC token that landed here to the merchant. Anyone
     ///         may call; it can only ever pay the merchant fixed at creation.
     function rescueToken(address token) external nonReentrant {
-        if (token == address(usdc)) revert CannotRescueUsdc();
-        uint256 amount = IERC20(token).balanceOf(address(this));
-        if (amount == 0) revert NothingToSweep();
-        IERC20(token).safeTransfer(merchant, amount);
-        emit Rescued(token, merchant, amount);
+        if (address(this) == SELF) revert NotAClone();
+        IERC20 _usdc = usdc();
+        if (token == address(_usdc)) revert CannotRescueUsdc();
+        uint256 amount_ = IERC20(token).balanceOf(address(this));
+        if (amount_ == 0) revert NothingToSweep();
+        IERC20(token).safeTransfer(_terms().merchant, amount_);
+        emit Rescued(token, _terms().merchant, amount_);
     }
 
     /// @notice On Arc, native USDC is the same balance as the ERC-20, so a plain
     ///         wallet "send" pays the slot. Elsewhere native coins would be
     ///         stranded, so they are refused.
     receive() external payable {
+        if (address(this) == SELF) revert NotAClone();
         if (!ChainConfig.isArc()) revert NativeNotAccepted();
     }
 

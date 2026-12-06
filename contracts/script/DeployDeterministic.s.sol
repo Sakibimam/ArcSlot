@@ -2,16 +2,17 @@
 pragma solidity ^0.8.20;
 
 import {Script, console} from "forge-std/Script.sol";
-import {Slot}            from "../Slot.sol";
 import {SlotFactory}     from "../SlotFactory.sol";
 import {SlotVault}       from "../SlotVault.sol";
 import {VaultFactory}    from "../VaultFactory.sol";
 
-/// @notice Deploys Slot, SlotFactory, SlotVault and VaultFactory through the
+/// @notice Deploys SlotFactory, SlotVault and VaultFactory through the
 ///         standard CREATE2 deployer with chain-independent init code, so every
 ///         contract — and every Slot and vault address derived from them — is
 ///         identical on Arc and on every other supported chain. That is what
 ///         lets a merchant recover USDC a payer sent on the wrong network.
+///         The SlotFactory deploys the Slot implementation itself (plain CREATE
+///         at nonce 1), so no separate Slot deploy transaction is needed.
 ///         Idempotent: contracts already deployed at their address are skipped.
 ///
 ///   arc-forge script contracts/script/DeployDeterministic.s.sol --rpc-url <RPC> [--broadcast ...]
@@ -39,8 +40,10 @@ contract DeployDeterministic is Script {
     }
 
     function deployAll() public returns (Deployment memory d) {
-        d.slotImpl     = _deploy("Slot", type(Slot).creationCode);
-        d.slotFactory  = _deploy("SlotFactory", abi.encodePacked(type(SlotFactory).creationCode, abi.encode(d.slotImpl, TIP, MIN_SWEEP)));
+        d.slotFactory  = _deploy("SlotFactory", abi.encodePacked(type(SlotFactory).creationCode, abi.encode(TIP, MIN_SWEEP)));
+        // The implementation is deployed inside the factory's constructor with
+        // plain CREATE at nonce 1 — deterministic wherever the factory sits.
+        d.slotImpl     = vm.computeCreateAddress(d.slotFactory, 1);
         d.vaultImpl    = _deploy("SlotVault", type(SlotVault).creationCode);
         d.vaultFactory = _deploy("VaultFactory", abi.encodePacked(type(VaultFactory).creationCode, abi.encode(d.vaultImpl)));
     }

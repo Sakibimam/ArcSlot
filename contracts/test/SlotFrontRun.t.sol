@@ -6,8 +6,9 @@ import {SlotFactory}  from "../SlotFactory.sol";
 import {Slot}         from "../Slot.sol";
 
 // ═══════════════════════════════════════════════════════════════════════════════
-// AUDIT H-1: a slot's address commits to its creator, so copying a pending
-// createSlot/createRequest with attacker-chosen fees lands somewhere else.
+// AUDIT H-1: a slot's address commits to its creator AND every term, so copying
+// a pending createSlot/createRequest — by another sender or with any term
+// changed — lands somewhere else and the original still succeeds.
 // ═══════════════════════════════════════════════════════════════════════════════
 
 contract SlotFrontRunTest is SlotTestBase {
@@ -16,20 +17,21 @@ contract SlotFrontRunTest is SlotTestBase {
 
     function test_PredictBindsCreator() public view {
         assertTrue(
-            factory.predict(creator, merchant, ref1) != factory.predict(attacker, merchant, ref1),
+            _predict(creator, merchant, ref1, 0, address(0), MAX_R)
+                != _predict(attacker, merchant, ref1, 0, address(0), MAX_R),
             "different creators must get different addresses"
         );
     }
 
     function test_PredictMatchesDeployedForCaller() public {
-        address predicted = factory.predict(creator, merchant, ref1);
+        address predicted = _predict(creator, merchant, ref1, 100, feeRecipient, MAX_R);
         vm.prank(creator);
         address deployed = factory.createSlot(merchant, ref1, 100, feeRecipient, MAX_R);
         assertEq(deployed, predicted, "predict != deployed");
     }
 
     function test_FrontRunCreateSlotCannotHijackFees() public {
-        address expected = factory.predict(creator, merchant, ref1);
+        address expected = _predict(creator, merchant, ref1, 0, address(0), MAX_R);
 
         // Attacker copies (merchant, payRef) with a 10% fee to themselves.
         vm.prank(attacker);
@@ -44,8 +46,23 @@ contract SlotFrontRunTest is SlotTestBase {
         assertEq(Slot(payable(slot)).feeRecipient(), address(0));
     }
 
+    /// v10: even from the SAME creator, changing a single term changes the
+    /// address — a mempool copy with tampered terms can never squat on the
+    /// intended slot.
+    function test_TamperedTermsLandOnADifferentAddress() public {
+        address expected = _predict(creator, merchant, ref1, 0, address(0), MAX_R);
+        vm.startPrank(creator);
+        address tampered = factory.createSlot(merchant, ref1, 100, feeRecipient, MAX_R);
+        assertTrue(tampered != expected);
+        address slot = factory.createSlot(merchant, ref1, 0, address(0), MAX_R);
+        vm.stopPrank();
+        assertEq(slot, expected, "original terms still deploy at the expected address");
+    }
+
     function test_FrontRunCreateRequestCannotHijackTerms() public {
-        address expected = factory.predict(creator, merchant, ref1);
+        address expected = factory.predictRequest(
+            creator, merchant, ref1, 0, address(0), MAX_R, 25e6, "Invoice 7", 0
+        );
 
         vm.prank(attacker);
         factory.createRequest(merchant, ref1, 1000, attacker, MAX_R, 999e6, "scam", 0);
@@ -60,7 +77,7 @@ contract SlotFrontRunTest is SlotTestBase {
         assertEq(Slot(payable(slot)).feeBps(), 0);
     }
 
-    function test_SameCreatorCannotReuseReference() public {
+    function test_IdenticalDuplicateRevertsReferenceAlreadyUsed() public {
         vm.startPrank(creator);
         factory.createSlot(merchant, ref1, 0, address(0), MAX_R);
         vm.expectRevert(SlotFactory.ReferenceAlreadyUsed.selector);
@@ -68,8 +85,17 @@ contract SlotFrontRunTest is SlotTestBase {
         vm.stopPrank();
     }
 
+    /// Identical duplicate through createRequest hits the same guard.
+    function test_IdenticalDuplicateRequestReverts() public {
+        vm.startPrank(creator);
+        factory.createRequest(merchant, ref1, 0, address(0), MAX_R, 1, "x", 0);
+        vm.expectRevert(SlotFactory.ReferenceAlreadyUsed.selector);
+        factory.createRequest(merchant, ref1, 0, address(0), MAX_R, 1, "x", 0);
+        vm.stopPrank();
+    }
+
     function test_SlotCreatedEmitsCreator() public {
-        address expected = factory.predict(creator, merchant, ref1);
+        address expected = _predict(creator, merchant, ref1, 0, address(0), MAX_R);
         vm.expectEmit(true, true, true, true, address(factory));
         emit SlotFactory.SlotCreated(expected, merchant, ref1, creator, 0, address(0));
         vm.prank(creator);
@@ -78,6 +104,9 @@ contract SlotFrontRunTest is SlotTestBase {
 
     function testFuzz_NoOtherCreatorReachesTheAddress(address other) public view {
         vm.assume(other != creator);
-        assertTrue(factory.predict(other, merchant, ref1) != factory.predict(creator, merchant, ref1));
+        assertTrue(
+            _predict(other, merchant, ref1, 0, address(0), MAX_R)
+                != _predict(creator, merchant, ref1, 0, address(0), MAX_R)
+        );
     }
 }

@@ -82,9 +82,13 @@ contract DeterministicDeployTest is Test {
         address merchant = makeAddr("merchant");
         bytes32 ref = keccak256("inv-1");
         uint256 snap = vm.snapshotState();
-        address onArc = SlotFactory(_deployOn(5042002).slotFactory).predict(address(this), merchant, ref);
+        address onArc = SlotFactory(_deployOn(5042002).slotFactory).predictRequest(
+            address(this), merchant, ref, 0, address(0), 50_000, 0, "", 0
+        );
         vm.revertToState(snap);
-        address onBase = SlotFactory(_deployOn(84532).slotFactory).predict(address(this), merchant, ref);
+        address onBase = SlotFactory(_deployOn(84532).slotFactory).predictRequest(
+            address(this), merchant, ref, 0, address(0), 50_000, 0, "", 0
+        );
         assertEq(onArc, onBase);
     }
 
@@ -114,13 +118,13 @@ contract OffArcSlotTest is Test {
         vm.chainId(8453);
         vm.etch(BASE_USDC, address(new MockUSDC()).code);
         usdc = MockUSDC(BASE_USDC);
-        factory = new SlotFactory(address(new Slot()), 2_000, 100_000);
+        factory = new SlotFactory(2_000, 100_000);
     }
 
     /// Someone sent USDC to the slot address on Base by mistake: the creator can
     /// deploy the slot there and the whole amount goes to the merchant.
     function test_RecoversStrayFundsToMerchant() public {
-        address predicted = factory.predict(address(this), merchant, ref);
+        address predicted = factory.predictRequest(address(this), merchant, ref, 0, address(0), 50_000, 0, "", 0);
         usdc.mint(predicted, 50_000); // below Arc's minimum, still recoverable
         address slot = factory.createSlot(merchant, ref, 0, address(0), 50_000);
         assertEq(slot, predicted);
