@@ -16,7 +16,8 @@ const D = '0x4e59b44847b379578588920cA78FbF26c0B4956C'
 const SALT_PREFIX = 'arc-slot.v5.' // never bump: it would also move unchanged contracts
 const TIP = 2000n
 const MIN_SWEEP = 100000n
-const GAS_LIMIT = 16_000_000n
+// GAS_LIMIT env overrides; otherwise each deploy estimates gas and adds 20%.
+const GAS_LIMIT = process.env.GAS_LIMIT ? BigInt(process.env.GAS_LIMIT) : null
 
 const RPC = process.env.RPC
 if (!RPC) throw new Error('set RPC')
@@ -62,18 +63,34 @@ for (const [name, init] of plan) {
   const addr = addressOf(name, init)
   const code = await pub.getCode({ address: addr })
   if (code && code !== '0x') { console.log(`${name.padEnd(12)} ${addr}  exists`); continue }
-  if (DRY) { console.log(`${name.padEnd(12)} ${addr}  would deploy (${(init.length - 2) / 2} bytes init code)`); continue }
+  const data = concatHex([saltOf(name), init])
+  const estimate = async (from) => ((await pub.estimateGas({ account: from, to: D, data })) * 12n) / 10n
+  if (DRY) {
+    const size = `${(init.length - 2) / 2} bytes init code`
+    if (process.env.FROM) {
+      const gas = await estimate(process.env.FROM)
+      console.log(`${name.padEnd(12)} ${addr}  would deploy (${size}, gas limit ${gas}, max upfront ${formatUnits(gas * maxFee, 18)} ETH)`)
+    } else {
+      console.log(`${name.padEnd(12)} ${addr}  would deploy (${size})`)
+    }
+    continue
+  }
+  const gas = GAS_LIMIT ?? (await estimate(account))
   let hash
   try {
     hash = await wallet.sendTransaction({
-      chain: null, to: D, data: concatHex([saltOf(name), init]), gas: GAS_LIMIT, maxFeePerGas: maxFee, maxPriorityFeePerGas: priority,
+      chain: null, to: D, data, gas, maxFeePerGas: maxFee, maxPriorityFeePerGas: priority,
     })
   } catch (e) {
     console.error(`${name}: not sent: ${e.shortMessage ?? e.message}`) // never dump calldata or keys
     process.exit(1)
   }
   const r = await pub.waitForTransactionReceipt({ hash })
-  const deployed = await pub.getCode({ address: addr })
+  let deployed
+  for (let i = 0; i < 5 && (!deployed || deployed === '0x'); i++) {
+    deployed = await pub.getCode({ address: addr })
+    if (!deployed || deployed === '0x') await new Promise((res) => setTimeout(res, 2000))
+  }
   if (r.status !== 'success' || !deployed || deployed === '0x') throw new Error(`${name} failed: ${hash}`)
   console.log(`${name.padEnd(12)} ${addr}  deployed  tx ${hash}  gas ${r.gasUsed}  cost ${formatUnits(r.gasUsed * r.effectiveGasPrice, 18)} USDC`)
 }
