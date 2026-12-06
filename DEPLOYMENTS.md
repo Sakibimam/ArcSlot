@@ -9,8 +9,8 @@ its tests ([`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md)). Because CREATE2 was us
 
 | Contract | Address | Networks | Explorer |
 |---|---|---|---|
-| SlotFactory | `0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3` | Arc Testnet, Ethereum Sepolia | [Arc Testnet](https://explorer.testnet.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3) |
-| Slot (implementation) | `0x5B4f7e9F90c404F4C4926D2d039218de34567566` | Arc Testnet, Ethereum Sepolia | [Arc Testnet](https://explorer.testnet.arc.io/address/0x5B4f7e9F90c404F4C4926D2d039218de34567566) |
+| SlotFactory | `0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3` | Arc mainnet + testnet, Ethereum Sepolia, Base, OP Mainnet, Arbitrum, Polygon, Avalanche | [Arc Testnet](https://explorer.testnet.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3) |
+| Slot (implementation) | `0x5B4f7e9F90c404F4C4926D2d039218de34567566` | Arc mainnet + testnet, Ethereum Sepolia, Base, OP Mainnet, Arbitrum, Polygon, Avalanche | [Arc Testnet](https://explorer.testnet.arc.io/address/0x5B4f7e9F90c404F4C4926D2d039218de34567566) |
 | VaultFactory | `0x85154fE5e5F5d2e9d4f11ef3159EB5c451b1eB97` | Arc Testnet, Ethereum Sepolia | [Arc Testnet](https://explorer.testnet.arc.io/address/0x85154fE5e5F5d2e9d4f11ef3159EB5c451b1eB97) |
 | SlotVault (implementation) | `0x192C03F98e1Bc1BbF6C50388A7D24ecFcb4280a0` | Arc Testnet, Ethereum Sepolia | [Arc Testnet](https://explorer.testnet.arc.io/address/0x192C03F98e1Bc1BbF6C50388A7D24ecFcb4280a0) |
 
@@ -23,6 +23,31 @@ VaultFactory and SlotVault are unchanged since v5 (same bytecode, same addresses
 [SlotFactory tx](https://explorer.arc.io/tx/0x113ac1079a61e779dad6fa172bc9c1f1dafde1b3bd1be9aeed8992e804d647ed); 0.056 USDC gas).
 On-chain runtime code is byte-identical to the tested testnet v9, and the implementation rejects `initialize()`.
 The vault contracts are not deployed on mainnet.
+
+### CCTP source chains (2026-12-06)
+
+`Slot` and `SlotFactory` (v9) deployed to the mainnet chains the pay page offers as cross-chain sources, so
+wrong-network recovery now works on each of them (deploy txs below; runtime code verified byte-identical to the
+audited v9 and `factory.implementation()` points at the Slot on every chain). Ethereum mainnet is not deployed yet.
+
+| Chain | Slot tx | SlotFactory tx |
+|---|---|---|
+| Base | [`0x18b3ca19`](https://basescan.org/tx/0x18b3ca19f63239a72eec182b755cf28592aefcc2bc96a96501b1281a1688ef46) | [`0x53736d6a`](https://basescan.org/tx/0x53736d6ad7743fdc94ba53af05565ad2f2869681663a692880c0bb83e43f06a5) |
+| OP Mainnet | [`0xff6cf3f5`](https://optimistic.etherscan.io/tx/0xff6cf3f53d51063f0117b6006377b2fb501d563bc1939a965a16b55ec20984fc) | [`0x698d974e`](https://optimistic.etherscan.io/tx/0x698d974efe61f9156a809dd835b7a9ee742283d9a6f33058a3a68631b4d301bf) |
+| Arbitrum | [`0x8589cd8b`](https://arbiscan.io/tx/0x8589cd8b4f5646189d79067550d45acb2ffbe458858e7d40a3a9650291131d16) | [`0x2ab7d23b`](https://arbiscan.io/tx/0x2ab7d23b63a61c5ae62302753fad78651170160ebd30c1e02315d0518321d9e4) |
+| Polygon | [`0xcc87a2a5`](https://polygonscan.com/tx/0xcc87a2a5158ff26fc46862347a55c86ec655c9786d679d8b788e5aa49882c3af) | [`0xf09af19d`](https://polygonscan.com/tx/0xf09af19d84af140c6e08c466271c24bc3ada90d63e196475b520e23e0b2b3331) |
+| Avalanche | [`0x4d29201b`](https://snowtrace.io/tx/0x4d29201beba09d5b7604cc83fef360aeaa71403c7265be4f21df348472c990e9) | [`0x56332739`](https://snowtrace.io/tx/0x5633273981c3c583bb635c2d8bd74945d3f86af6c6ccf28cb689818f4fc0915a) |
+
+Deploy gas was bootstrapped from the wallet's USDC on Base via Relay's gasless permit flow (EIP-3009 signature per
+hop; no origin-chain gas token needed).
+
+First real mainnet cross-chain payment through the live app: a 0.2 USDC request on Arc paid from Base via CCTP
+([create](https://explorer.arc.io/tx/0xb15a7ce176600f7b7b4f03bacde825d5f2d4b5f07c1e924f54b8ef759aaf222c),
+[approve](https://basescan.org/tx/0xcbfcda0b903a690f604b11e124e146635ea361d7b1eb738b25d65d1ead6fc851),
+[burn](https://basescan.org/tx/0x1bdb0a74fd82d06680562f86a01d0188b6b8f3c6585a42b015d50dcc5b23f5c4); slot
+[`0xE086…BeAC`](https://explorer.arc.io/address/0xE08690A98645d6663Bd976975b22F9F61216BeAC)), then swept by the
+collector ([sweep](https://explorer.arc.io/tx/0x75f3e1917d8fa63abc377b40972cf97a2bd3ed93da4860da41d414e9e6bac056);
+reward 0.008718 − gas 0.00594 = +0.002778 USDC).
 
 First real payment through the live app: a 1 USDC request created, paid by a second wallet and collected
 ([create](https://explorer.arc.io/tx/0x5924e6e36f71feef3f673a72a1b8a696bb6748e55d09233ddfbf2635e0376439), [pay](https://explorer.arc.io/tx/0x4f127ddac1c210556e10183328a9d7678f683e5254b7be05f2f8826562a5b41c), [collect](https://explorer.arc.io/tx/0x84d17dde8c5392a9a6ed389ff49ef679e083467ea671efb57406bf3dff8b334c)).

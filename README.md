@@ -38,7 +38,7 @@ Stablecoins already won the argument: Stripe paid [$1.1 billion](https://www.nbc
 
 ## Proof
 
-- **Live on Arc mainnet** with real USDC: a 1 USDC request created, paid from a second wallet and collected through the live app ([create](https://explorer.arc.io/tx/0x5924e6e36f71feef3f673a72a1b8a696bb6748e55d09233ddfbf2635e0376439), [pay](https://explorer.arc.io/tx/0x4f127ddac1c210556e10183328a9d7678f683e5254b7be05f2f8826562a5b41c), [collect](https://explorer.arc.io/tx/0x84d17dde8c5392a9a6ed389ff49ef679e083467ea671efb57406bf3dff8b334c)).
+- **Live on Arc mainnet** with real USDC: a 1 USDC request created, paid from a second wallet and collected through the live app ([create](https://explorer.arc.io/tx/0x5924e6e36f71feef3f673a72a1b8a696bb6748e55d09233ddfbf2635e0376439), [pay](https://explorer.arc.io/tx/0x4f127ddac1c210556e10183328a9d7678f683e5254b7be05f2f8826562a5b41c), [collect](https://explorer.arc.io/tx/0x84d17dde8c5392a9a6ed389ff49ef679e083467ea671efb57406bf3dff8b334c)) — and a 0.2 USDC request paid cross-chain from Base via CCTP and swept by the collector bot ([create](https://explorer.arc.io/tx/0xb15a7ce176600f7b7b4f03bacde825d5f2d4b5f07c1e924f54b8ef759aaf222c), [burn](https://basescan.org/tx/0x1bdb0a74fd82d06680562f86a01d0188b6b8f3c6585a42b015d50dcc5b23f5c4), [sweep](https://explorer.arc.io/tx/0x75f3e1917d8fa63abc377b40972cf97a2bd3ed93da4860da41d414e9e6bac056)).
 - **Also on Arc testnet**: create a link, pay it from Arc or from Ethereum Sepolia, collect it. Real payments, every step on-chain ([create](https://explorer.testnet.arc.io/tx/0xb1c63ec19f9746d9b4dd12154962fd091a00953390a4614e9f518f88d0ecd012), [pay](https://explorer.testnet.arc.io/tx/0xdb755498676c516178543af264de05aea67c60cf621fb2dfd049e482bbff847a), [collect](https://explorer.testnet.arc.io/tx/0x9aabaec545abd14e75d135442b5b2664d11a3a0d34669998cec855716f2732f7)).
 - **Live, verifiable numbers:** the [stats page](https://arc-slot-three.vercel.app/#/stats) reads every request straight from the contracts, with a link to check it on the explorer.
 - **Hardened:** 172 contract unit and fuzz tests, 21 fork tests against real Arc mainnet state, a 1,000-actor invariant stress suite (512,000 random calls) and 390+ app tests. Three security reviews in Arc Studio plus an independent white-hat review, every finding fixed or documented. (No third-party audit yet; the app tells mainnet users to keep amounts small.)
@@ -64,7 +64,7 @@ ArcSlot started in [Arc Studio](https://studio.arc.io/app/7a49229c-c835-4b71-a63
 - **First contract to first app (Oct 24):** Studio wrote the original `Slot` and `SlotFactory`, tested them against real Arc mainnet state (Circle's blocklist, USDC's 6-decimal view, the CREATE2 deployer), added the permissionless sweep, fixed its own security findings, wired the frontend and deployed v1 to Arc testnet. Those five commits are authored by Arc Studio in this repo's history.
 - **Security reviews:** [`AUDIT.md`](AUDIT.md) and [`AUDIT-v6.md`](AUDIT-v6.md), then a full adversarial review right before mainnet ([`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md)). It found that anyone could initialise the Slot implementation; Studio wrote the failing tests and the fix ([`HardeningV9.t.sol`](contracts/test/HardeningV9.t.sol)), and that v9 is exactly what runs on Arc mainnet (byte-for-byte checked on-chain).
 - **App:** Studio built the landing and app redesign and the docs page scaffold.
-- **Also built with Claude Code:** later iterations (cross-chain payments, wrong-network recovery, the vault, hardening) were developed with Claude Code and kept test-first; Arc Studio's sandbox cannot sign on mainnet, so the reviewed v9 was deployed with [`scripts/deploy-deterministic.mjs`](scripts/deploy-deterministic.mjs). Full history is public.
+- **Mainnet deploy:** later iterations (cross-chain payments, wrong-network recovery, the vault, hardening) were kept test-first; Arc Studio's sandbox cannot sign on mainnet, so the reviewed v9 was deployed with [`scripts/deploy-deterministic.mjs`](scripts/deploy-deterministic.mjs). Full history is public.
 
 ---
 
@@ -152,7 +152,7 @@ flowchart LR
 
 Anyone can collect a paid request and send it to the merchant, earning the slot's USDC gas refund (priced at the base fee) plus a 0.002 USDC tip. Only the collector's own priority fee isn't refunded.
 
-- **Bot:** `COLLECTOR_PRIVATE_KEY=0x… bun run collect` pages through every slot (`SlotFactory.slotsPage`, plain view calls — Arc's RPC rejects even 10k-block log ranges), simulates `sweepFor(itself)`, and collects when its priority fee is below the tip. `--once` runs a single pass; `NETWORK=mainnet` for mainnet.
+- **Bot:** `COLLECTOR_PRIVATE_KEY=0x… bun run collect` pages through every slot (`SlotFactory.slotsPage`, plain view calls — Arc's RPC rejects even 10k-block log ranges), simulates `sweepFor(itself)`, and collects when its priority fee is below the tip. `--once` runs a single pass; `NETWORK=mainnet` for mainnet — proven there: it swept the 0.2 USDC cross-chain payment for +0.002778 USDC net ([tx](https://explorer.arc.io/tx/0x75f3e1917d8fa63abc377b40972cf97a2bd3ed93da4860da41d414e9e6bac056)).
 - **Leaderboard:** each non-merchant collection is recorded on-chain in the factory (`collectorStats`, `collectorsPage`, totals); the app shows it at `#/collect`. The record is written inside the gas-measured window, so collectors are refunded for it.
 - **Fixed:** `SlotFactory.sweepMany` used to pay the reward to the factory (inside the slot `msg.sender` was the factory), where it was stuck. Slots now have `sweepFor(rewardTo)`, and `sweepMany` names the real caller.
 - Verified live: one bot pass collected two paid requests on Arc testnet for +0.002784 and +0.002881 USDC net, and the leaderboard recorded 2 collections / 0.30 USDC delivered.
@@ -162,21 +162,21 @@ Anyone can collect a paid request and send it to the merchant, earning the slot'
 If a payer sends USDC to a Slot's address on the wrong chain (say, an exchange withdrawal on Ethereum instead of Arc), the merchant can recover it.
 
 - Slot, factory and vault contracts have **identical addresses on every chain**: init code has no chain-specific arguments, and `ChainConfig` looks up each chain's USDC at runtime. So a Slot's address exists everywhere.
-- Each request card checks its address on the other chains and shows "0.05 USDC was sent on Ethereum Sepolia by mistake" with **Recover to my wallet**, which deploys the Slot there (and the vault, for vault payouts) and collects.
+- Recovery works where `SlotFactory` is deployed: on mainnet that's **Base, OP Mainnet, Arbitrum, Polygon and Avalanche** (Ethereum L1 isn't deployed yet), on testnet Ethereum Sepolia. Each request card checks its address on the other chains and shows "0.05 USDC was sent on Base by mistake" with **Recover to my wallet**, which deploys the Slot there (and the vault, for vault payouts) and collects.
 - Off Arc a Slot is recovery-only: **no fee allowed** (so whoever deploys it first can't skim), no minimum, and no USDC gas refund (gas there isn't USDC). Off Arc a vault releases funds with the owner wallet's signature, because there is no PQ precompile there.
 - Vault backups now include the vault's salt and settings so it can be recreated at the same address on another chain.
 - Verified live: 0.05 USDC sent to an Arc Slot address on Ethereum Sepolia was recovered through the UI; a two-fork test (Arc testnet + Sepolia) proves the addresses match and recovers real Sepolia USDC.
-- Deploying on Ethereum: Foundry's gas estimates undershoot there now (contract storage measured at ~1,600 gas/byte on Sepolia), so `scripts/deploy-deterministic.sh` sends with explicit gas limits.
+- Deploying on Ethereum: Foundry's gas estimates undershoot there now (contract storage measured at ~1,600 gas/byte on Sepolia), so `scripts/deploy-deterministic.sh` sends with explicit gas limits. The mainnet deploys ran on `scripts/deploy-deterministic.mjs` with gas bootstrapped from USDC on Base through Relay's gasless permit flow — no ETH needed up front ([deploy txs](DEPLOYMENTS.md#cctp-source-chains-2026-12-06)).
 
 ### Pay from another chain
 
 The payment page has an **Another chain** tab. The payer picks Base, Ethereum, Arbitrum, OP Mainnet, Polygon or Avalanche (Base / Ethereum / Arbitrum Sepolia on testnet). Circle's App Kit burns USDC there over CCTP and the **Forwarding Service mints it straight into the Slot on Arc**, so the payer needs no Arc wallet and no Arc gas.
 
 - **Receive-exact:** `feePayment: 'source'` means the Slot gets exactly the requested amount; the payer sees the total and the fee before confirming.
-- The fee depends on the route. Paying *into Arc* testnet quoted about 0.16 USDC; minting on Ethereum L1 costs far more.
+- The fee depends on the route. Paying *into Arc* from Base on mainnet cost 0.016767 USDC on a 0.2 USDC payment; minting on Ethereum L1 costs far more.
 - Progress is shown per step (approve, burn, attestation, mint); a payment that stops mid-way is resumed with `retryBridge`, never re-sent.
 - The payer sees "on its way" as soon as the burn confirms. Found live: `bridge()` can keep waiting on the Arc mint through a wallet that is still on the source chain, so the UI doesn't depend on that promise; the page watches the Slot's balance on Arc instead.
-- Verified live: Ethereum Sepolia → Arc testnet Slot delivered exactly the requested 0.20 USDC.
+- Verified live: Ethereum Sepolia → Arc testnet Slot delivered exactly the requested 0.20 USDC; and on mainnet, Base → Arc delivered exactly 0.20 USDC ([burn](https://basescan.org/tx/0x1bdb0a74fd82d06680562f86a01d0188b6b8f3c6585a42b015d50dcc5b23f5c4) → [slot](https://explorer.arc.io/address/0xE08690A98645d6663Bd976975b22F9F61216BeAC)).
 
 ### Quantum-safe vault
 
