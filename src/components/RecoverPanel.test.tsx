@@ -103,6 +103,23 @@ describe('RecoverPanel', () => {
     expect(run.vault).toMatchObject({ address: VAULT, owner: ME, salt: `0x${'12'.repeat(32)}` })
   })
 
+  it('recovers a wallet payout on Arc mainnet, where there is no vault factory yet', async () => {
+    wagmiState.account = { ...wagmiState.account, chainId: 5042 }
+    // [merchant, payRef, creatorOf, Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche]
+    wagmiState.readContracts = {
+      isLoading: false, isError: false,
+      data: [{ result: ME }, { result: REF }, { result: CREATOR },
+        { result: 50_000n }, { result: 0n }, { result: 0n }, { result: 0n }, { result: 0n }, { result: 0n }],
+    }
+    render(<RecoverPanel arcChainId={5042} slot={SLOT} />)
+    fireEvent.click(screen.getByRole('button', { name: /recover/i }))
+    expect(await screen.findByText(/recovered 0\.05 usdc on base/i)).toBeInTheDocument()
+    expect(wagmiState.switchChainAsync).toHaveBeenCalledWith({ chainId: 8453 })
+    const run = vi.mocked(executeRecovery).mock.calls[0][1]
+    expect(run).toMatchObject({ steps: ['createSlot', 'collect'], chainId: 8453, slot: SLOT, merchant: ME })
+    expect(run.vaultFactory).toBeUndefined() // mainnet has no vault factory; wallet recovery doesn't need one
+  })
+
   it('asks for the vault backup when the vault settings are missing on this device', async () => {
     saveVault({ chainId: 5042002, owner: ME, vault: VAULT, box: '{}' })
     reads(VAULT, [50_000n, 0n, 0n])

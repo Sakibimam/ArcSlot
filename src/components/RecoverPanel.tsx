@@ -72,7 +72,9 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
   async function recover(chain: SourceChain) {
     const factory = getFactoryAddress(arcChainId)
     const vaultFactory = getVaultFactoryAddress(arcChainId)
-    if (!factory || !vaultFactory || !wallet || !payRef || !merchant || !creator) return
+    // The vault factory only matters for vault payouts; mainnet doesn't have one yet.
+    if (!factory || !wallet || !payRef || !merchant || !creator) return
+    if (payout === 'vault' && !vaultFactory) return
     const payee = merchant
     const say = (text: string) => setStatus((s) => ({ ...s, [chain.key]: text }))
     setBusy(chain.key)
@@ -98,7 +100,7 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
       }
       const { recovered: r } = await executeRecovery(
         io,
-        { steps: plan.steps, chainId: chain.chainId, usdc: usdcOn(chain), factory, vaultFactory, slot, merchant: payee, payRef, wallet, creator, vault },
+        { steps: plan.steps, chainId: chain.chainId, usdc: usdcOn(chain), factory, vaultFactory: vaultFactory ?? undefined, slot, merchant: payee, payRef, wallet, creator, vault },
         (s) => say(STEP_TEXT[s](chain.name)),
       )
       say(`Recovered ${formatUsdc6(r)} USDC on ${chain.name} to your wallet.`)

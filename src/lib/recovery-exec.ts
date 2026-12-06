@@ -47,7 +47,8 @@ export async function executeRecovery(
     chainId: number
     usdc: string
     factory: string
-    vaultFactory: string
+    /** Only needed when the plan includes createVault (absent on Arc mainnet). */
+    vaultFactory?: string
     slot: string
     merchant: string
     payRef: string
@@ -59,6 +60,7 @@ export async function executeRecovery(
   onStep?: (step: RecoveryStep) => void,
 ): Promise<{ recovered: bigint }> {
   if (p.steps.includes('withdraw') && !p.vault) throw new Error('Vault details are needed to withdraw recovered funds')
+  if (p.steps.includes('createVault') && !p.vaultFactory) throw new Error('The vault factory address is needed to recreate the vault')
   const send = async (args: Parameters<ChainIO['write']>[0]) => io.wait(await io.write(args))
   const balanceOf = (who: string) =>
     io.read({ address: p.usdc as Hex, abi: erc20Abi, functionName: 'balanceOf', args: [who] }) as Promise<bigint>

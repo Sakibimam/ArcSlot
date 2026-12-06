@@ -61,6 +61,21 @@ describe('executeRecovery', () => {
     expect(res.recovered).toBe(50_000n)
   })
 
+  it('wallet merchant: recovers without a vault factory (Arc mainnet has none yet)', async () => {
+    const f = fakeIO()
+    const { vaultFactory: _omit, ...noVf } = base
+    const res = await executeRecovery(f.io, { ...noVf, merchant: WALLET, steps: ['createSlot', 'collect'] })
+    expect(f.writes.map((w) => w.functionName)).toEqual(['recoverSlot', 'sweep'])
+    expect(res.recovered).toBe(50_000n)
+  })
+
+  it('refuses to recreate the vault without a vault factory address', async () => {
+    const { vaultFactory: _omit, ...noVf } = base
+    const vault = { address: VAULT, owner: WALLET, pqKey: `0x${'ab'.repeat(32)}`, twoKey: true, recoveryDelay: '604800', salt: `0x${'12'.repeat(32)}` }
+    await expect(executeRecovery(fakeIO().io, { ...noVf, merchant: VAULT, vault, steps: ['createVault', 'collect'] }))
+      .rejects.toThrow(/vault factory/i)
+  })
+
   it('vault merchant: recreates the vault, collects into it, withdraws to the owner with the wallet signature only', async () => {
     const f = fakeIO()
     const io = f.io
