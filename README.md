@@ -2,7 +2,7 @@
 
 **Get paid in USDC for cents, not percent.**
 
-[![Live on Arc mainnet](https://img.shields.io/badge/Arc%20mainnet-live-1E7A4C)](https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3)
+[![Live on Arc mainnet](https://img.shields.io/badge/Arc%20mainnet-live-1E7A4C)](https://explorer.arc.io/address/0x674c5371813bdF8264831FB9B055a0006645F14a)
 [![CI](https://github.com/Sakibimam/ArcSlot/actions/workflows/ci.yml/badge.svg)](https://github.com/Sakibimam/ArcSlot/actions/workflows/ci.yml)
 [![Built with Arc Studio](https://img.shields.io/badge/built%20with-Arc%20Studio-0B2A21)](https://studio.arc.io/app/7a49229c-c835-4b71-a63d-61247147c987)
 
@@ -50,7 +50,7 @@ Stablecoins already won the argument: Stripe paid [$1.1 billion](https://www.nbc
 |---|---|
 | Arc Studio project | [studio.arc.io/app/7a49229c-c835-4b71-a63d-61247147c987](https://studio.arc.io/app/7a49229c-c835-4b71-a63d-61247147c987) |
 | Live app calling the contracts | [arc-slot-three.vercel.app](https://arc-slot-three.vercel.app) (pick **Arc Mainnet** in the network chip) |
-| Contracts on Arc mainnet | [`SlotFactory 0x849e…E9c3`](https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3) · [`Slot 0x5B4f…7566`](https://explorer.arc.io/address/0x5B4f7e9F90c404F4C4926D2d039218de34567566) |
+| Contracts on Arc mainnet | [`SlotFactory 0x674c…F14a`](https://explorer.arc.io/address/0x674c5371813bdF8264831FB9B055a0006645F14a) · [`Slot 0xF076…613B`](https://explorer.arc.io/address/0xF0762F0b5922aa718E7AaE09Fde671068E68613B) |
 | USDC moving through contract + app | [create](https://explorer.arc.io/tx/0x5924e6e36f71feef3f673a72a1b8a696bb6748e55d09233ddfbf2635e0376439) → [pay](https://explorer.arc.io/tx/0x4f127ddac1c210556e10183328a9d7678f683e5254b7be05f2f8826562a5b41c) → [collect](https://explorer.arc.io/tx/0x84d17dde8c5392a9a6ed389ff49ef679e083467ea671efb57406bf3dff8b334c) (example transaction) · [all volume](https://arc-slot-three.vercel.app/#/stats) |
 | Contracts tested and reviewed in Arc Studio | [`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md) (pre-mainnet audit) · [`contracts/test/HardeningV9.t.sol`](contracts/test/HardeningV9.t.sol) (Studio's fix, test-first) · [`AUDIT.md`](AUDIT.md) · [`AUDIT-v6.md`](AUDIT-v6.md) |
 | Video walkthrough (build in Arc Studio + mainnet transaction) | [youtube.com/watch?v=uGWlTz-G-xM](https://www.youtube.com/watch?v=uGWlTz-G-xM) |
@@ -62,7 +62,7 @@ Stablecoins already won the argument: Stripe paid [$1.1 billion](https://www.nbc
 ArcSlot started in [Arc Studio](https://studio.arc.io/app/7a49229c-c835-4b71-a63d-61247147c987) and Studio stayed in the loop for every contract change that matters:
 
 - **First contract to first app (Oct 24):** Studio wrote the original `Slot` and `SlotFactory`, tested them against real Arc mainnet state (Circle's blocklist, USDC's 6-decimal view, the CREATE2 deployer), added the permissionless sweep, fixed its own security findings, wired the frontend and deployed v1 to Arc testnet. Those five commits are authored by Arc Studio in this repo's history.
-- **Security reviews:** [`AUDIT.md`](AUDIT.md) and [`AUDIT-v6.md`](AUDIT-v6.md), then a full adversarial review right before mainnet ([`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md)). It found that anyone could initialise the Slot implementation; Studio wrote the failing tests and the fix ([`HardeningV9.t.sol`](contracts/test/HardeningV9.t.sol)), and that v9 is exactly what runs on Arc mainnet (byte-for-byte checked on-chain).
+- **Security reviews:** [`AUDIT.md`](AUDIT.md) and [`AUDIT-v6.md`](AUDIT-v6.md), then a full adversarial review right before mainnet ([`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md)). It found that anyone could initialise the Slot implementation; Studio wrote the failing tests and the fix ([`HardeningV9.t.sol`](contracts/test/HardeningV9.t.sol)), and that v9 is exactly what runs on Arc mainnet (byte-for-byte checked on-chain). New links since 2026-12-07 use v10 (same sweep logic, terms stored as clone immutable args, about half the gas to create); v10 has its own test, fuzz, fork and 100k-request stress suites but has not been through an Arc Studio review yet.
 - **App:** Studio built the landing and app redesign and the docs page scaffold.
 - **Mainnet deploy:** later iterations (cross-chain payments, wrong-network recovery, the vault, hardening) were kept test-first; Arc Studio's sandbox cannot sign on mainnet, so the reviewed v9 was deployed with [`scripts/deploy-deterministic.mjs`](scripts/deploy-deterministic.mjs). Full history is public.
 
@@ -162,7 +162,7 @@ Anyone can collect a paid request and send it to the merchant, earning the slot'
 If a payer sends USDC to a Slot's address on the wrong chain (say, an exchange withdrawal on Ethereum instead of Arc), the merchant can recover it.
 
 - Slot, factory and vault contracts have **identical addresses on every chain**: init code has no chain-specific arguments, and `ChainConfig` looks up each chain's USDC at runtime. So a Slot's address exists everywhere.
-- Recovery works where `SlotFactory` is deployed: on mainnet that's **Base, OP Mainnet, Arbitrum, Polygon and Avalanche** (Ethereum L1 isn't deployed yet), on testnet Ethereum Sepolia. Each request card checks its address on the other chains and shows "0.05 USDC was sent on Base by mistake" with **Recover to my wallet**, which deploys the Slot there (and the vault, for vault payouts) and collects.
+- Recovery works where the slot's factory is deployed. Requests on the v9 factory: **Base, OP Mainnet, Arbitrum, Polygon and Avalanche** on mainnet (Ethereum L1 isn't deployed yet), Ethereum Sepolia on testnet. The v10 factory (links created from 2026-12-07) is on Arc only so far; USDC sent to a v10 slot's address elsewhere stays there, recoverable only to the merchant, until v10 is deployed on that chain. Each request card checks its address on the other chains and shows "0.05 USDC was sent on Base by mistake" with **Recover to my wallet**, which deploys the Slot there (and the vault, for vault payouts) and collects.
 - Off Arc a Slot is recovery-only: **no fee allowed** (so whoever deploys it first can't skim), no minimum, and no USDC gas refund (gas there isn't USDC). Off Arc a vault releases funds with the owner wallet's signature, because there is no PQ precompile there.
 - Vault backups now include the vault's salt and settings so it can be recreated at the same address on another chain.
 - Verified live: 0.05 USDC sent to an Arc Slot address on Ethereum Sepolia was recovered through the UI; a two-fork test (Arc testnet + Sepolia) proves the addresses match and recovers real Sepolia USDC.
@@ -221,12 +221,14 @@ All four contracts are deployed through the standard CREATE2 deployer (`0x4e59�
 
 | Contract | Address | Live on |
 |---|---|---|
-| `Slot` (implementation) | `0x5B4f7e9F90c404F4C4926D2d039218de34567566` | **Arc mainnet**, Arc testnet, Ethereum Sepolia |
-| `SlotFactory` | [`0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3`](https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3) | **Arc mainnet**, Arc testnet, Ethereum Sepolia |
+| `SlotFactory` v10 | [`0x674c5371813bdF8264831FB9B055a0006645F14a`](https://explorer.arc.io/address/0x674c5371813bdF8264831FB9B055a0006645F14a) | **Arc mainnet**, Arc testnet |
+| `Slot` v10 (implementation, deployed by the factory) | `0xF0762F0b5922aa718E7AaE09Fde671068E68613B` | **Arc mainnet**, Arc testnet |
+| `SlotFactory` v9 (existing requests) | [`0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3`](https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3) | **Arc mainnet**, Arc testnet, Base, OP Mainnet, Arbitrum, Polygon, Avalanche, Ethereum Sepolia |
+| `Slot` v9 (implementation) | `0x5B4f7e9F90c404F4C4926D2d039218de34567566` | same as v9 factory |
 | `SlotVault` (implementation) | `0x192C03F98e1Bc1BbF6C50388A7D24ecFcb4280a0` | Arc testnet, Ethereum Sepolia |
 | `VaultFactory` | [`0x85154fE5e5F5d2e9d4f11ef3159EB5c451b1eB97`](https://explorer.testnet.arc.io/address/0x85154fE5e5F5d2e9d4f11ef3159EB5c451b1eB97) | Arc testnet, Ethereum Sepolia |
 
-**Arc mainnet:** `Slot` and `SlotFactory` deployed 2026-10-28 at the same addresses ([factory on explorer.arc.io](https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3)); the vault stays testnet-only. `tip = 2000` (0.002 USDC) and `minSweep = 100000` (0.1 USDC) on Arc. Deploy to any chain with `RPC=… ONLY=payments [DRY_RUN=1] node scripts/deploy-deterministic.mjs` (idempotent; reads the key from `.env`, never from the command line). See [`DEPLOYMENTS.md`](DEPLOYMENTS.md) for history and [`AUDIT.md`](AUDIT.md) / [`AUDIT-v6.md`](AUDIT-v6.md) / [`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md) for Arc Studio's security reviews, and [`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) for the white-hat pass and audit triage.
+**Arc mainnet:** `Slot` and `SlotFactory` v10 (clone immutable args — no initializer) at the addresses above; the previous v9 factory (`0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3`, deployed 2026-10-28) stays readable for its existing requests ([factory on explorer.arc.io](https://explorer.arc.io/address/0x674c5371813bdF8264831FB9B055a0006645F14a)); the vault stays testnet-only. `tip = 2000` (0.002 USDC) and `minSweep = 100000` (0.1 USDC) on Arc. Deploy to any chain with `RPC=… ONLY=payments [DRY_RUN=1] node scripts/deploy-deterministic.mjs` (idempotent; reads the key from `.env`, never from the command line). See [`DEPLOYMENTS.md`](DEPLOYMENTS.md) for history and [`AUDIT.md`](AUDIT.md) / [`AUDIT-v6.md`](AUDIT-v6.md) / [`AUDIT-v8-mainnet.md`](AUDIT-v8-mainnet.md) for Arc Studio's security reviews, and [`SECURITY-REVIEW.md`](SECURITY-REVIEW.md) for the white-hat pass and audit triage.
 
 Live testnet end-to-end run (create → pay 0.15 USDC → stranger sweep): [sweep tx](https://explorer.testnet.arc.io/tx/0xe6f1581977aae624b2c06d2ba305c8c9ba82041d7eddaea261a7ab06455e1c58) — merchant +0.141329 USDC, sweeper reimbursed 0.008671 USDC (0.002 tip + gas refund) vs 0.005873 USDC real gas.
 
@@ -286,7 +288,7 @@ VAULT_FACTORY=0x85154fE5e5F5d2e9d4f11ef3159EB5c451b1eB97 node scripts/e2e-vault.
 Live contract-level check against the deployed factory (signs with `PRIVATE_KEY` from `.env`):
 
 ```bash
-RPC=https://rpc.testnet.arc.io FACTORY=0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3 \
+RPC=https://rpc.testnet.arc.io \
   MERCHANT=<another address> bash scripts/e2e-live.sh
 ```
 

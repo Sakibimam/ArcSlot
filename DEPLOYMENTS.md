@@ -1,6 +1,28 @@
 # ArcSlot Contract Deployments
 
-## Current (v9)
+## Current (v10, 2026-12-07)
+
+`SlotFactory` v10 `0x674c5371813bdF8264831FB9B055a0006645F14a`; it deploys its own `Slot` implementation
+`0xF0762F0b5922aa718E7AaE09Fde671068E68613B` (plain CREATE at nonce 1, so the same on every chain). Deployed with
+`scripts/deploy-deterministic.mjs` through the CREATE2 deployer (salt prefix unchanged, so vault addresses don't move).
+
+| Network | Tx | Gas |
+|---|---|---|
+| Arc mainnet | [`0xa72491ee`](https://explorer.arc.io/tx/0xa72491ee475adb13097da875b492652bf86a7d618354a2c877ab1c57676ce407) | 3,335,163 (0.0667 USDC) |
+| Arc testnet | [`0x4ae8d42e`](https://explorer.testnet.arc.io/tx/0x4ae8d42e14788e0a212d87f390abfec76e3ac273c95997e827de687a2e984e73) | 3,335,163 |
+
+Not yet on Base, OP, Arbitrum, Polygon, Avalanche or Sepolia (v9 stays there for v9 slots).
+
+What changed: a slot's terms (merchant, payRef, fee, fee recipient, reward cap, amount, expiry, label) are
+appended to the clone as immutable args instead of being written by an initializer, so there is no `initialize()`
+at all and the CREATE2 address commits to every term. The factory keeps one packed storage slot per clone.
+`recoverSlot(creator, args)` replays the exact args read from Arc (`slotArgs(slot)`), rejects non-canonical
+encodings, and the Slot ignores fees off Arc. Sweep economics, blacklist quarantine, held fees and the collector
+rules are unchanged. Measured on Arc mainnet: `createRequest` 261,483 gas for a merchant's first link
+([create](https://explorer.arc.io/tx/0xb5008a609bcf07d30105e8bde40db5ae1f04441939f1ce7c8fcef304a1e21862), [pay](https://explorer.arc.io/tx/0x647f83c7c587eab7ce12e537fa07e36001d4cf4dc0030a871674835375ff57c8), [collect](https://explorer.arc.io/tx/0x61ffd6946d204ffaf09a43ac58a099f8f7b45f07b74a6ab1af168bbcb21f3958)), about 230k after that, versus about 480k on v9 (0.0065 vs 0.012 USDC
+at 25 gwei). v10 has not been through an Arc Studio review yet.
+
+## v9
 
 Deployed by the developer with `scripts/deploy-deterministic.mjs` (reads the key from `.env`, never from the
 command line), via CREATE2 through the canonical deterministic deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`.
