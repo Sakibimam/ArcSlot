@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAccount, useReadContract, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
+import { useAccount, useBlock, useEstimateGas, useGasPrice, useReadContract, useSwitchChain, useWaitForTransactionReceipt, useWriteContract } from 'wagmi'
 import { explainSwitchError, isPhantom } from '@/lib/wallet-help'
 import { MainnetNote, TestnetNote } from '@/components/MainnetNote'
 import { ConnectWallet } from './OpenInWallet'
-import { isAddress, parseAbi, zeroAddress } from 'viem'
+import { encodeFunctionData, isAddress, parseAbi, parseEventLogs, zeroAddress } from 'viem'
 import { ChevronDown, CircleCheck, Link2, Wallet } from 'lucide-react'
 import { toast } from 'sonner'
 import { SLOT_FACTORY_ABI } from '@/lib/abis'
@@ -34,16 +34,15 @@ function percentToBps(input: string): number | null {
 }
 
 // ── Live receipt preview ──────────────────────────────────────────────────────
-function ReceiptPreview({ amount, label }: { amount: string; label: string }) {
+function ReceiptPreview({ amount, label, networkFee }: { amount: string; label: string; networkFee?: bigint }) {
   const displayLabel = label.trim() || 'Payment request'
   const amountRaw = parseUsdc6(amount.trim())
   const displayAmount = amountRaw && amountRaw > 0n ? formatUsdc6(amountRaw) : '—'
-  const fee = amountRaw && amountRaw > 0n ? '~$0.02' : '—'
   // Estimate only: the collector's network fee depends on gas at the time.
-  const ESTIMATED_FEE = 20_000n // about 0.02 USDC
+  const fee = amountRaw && amountRaw > 0n && networkFee !== undefined ? `~${formatUsdc6(networkFee)}` : '—'
   const receive =
     amountRaw && amountRaw > 0n
-      ? formatUsdc6(amountRaw > ESTIMATED_FEE ? amountRaw - ESTIMATED_FEE : amountRaw)
+      ? formatUsdc6(networkFee !== undefined && amountRaw > networkFee ? amountRaw - networkFee : amountRaw)
       : '—'
 
   return (
@@ -127,6 +126,14 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
   const [feeTo, setFeeTo] = useState('')
   const [maxReward, setMaxReward] = useState('0.05')
   const [expiry, setExpiry] = useState<'none' | '1d' | '7d' | '30d'>('none')
+  // Frozen when the expiry choice is made so the predict call and the
+  // transaction commit to the same args blob.
+  const [expiresAt, setExpiresAt] = useState(0n)
+  const pickExpiry = (v: typeof expiry) => {
+    setExpiry(v)
+    const days = { none: 0, '1d': 1, '7d': 7, '30d': 30 }[v]
+    setExpiresAt(days === 0 ? 0n : BigInt(Math.floor(Date.now() / 1000) + days * 86_400))
+  }
   const [salt, setSalt] = useState(newSalt)
 
   const toVault = !!vault && !preferWallet && customPayout === null
@@ -139,6 +146,7 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
   const feeBps = percentToBps(feePct)
   const feeToInvalid = (feeBps ?? 0) > 0 && !isAddress(feeTo)
   const maxRewardRaw = parseUsdc6(maxReward)
+
 
   const { data: payoutBlacklisted } = useReadContract({
     address: USDC_ADDRESS,
@@ -165,14 +173,20 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
   const { data: predicted } = useReadContract({
     address: factory ?? undefined,
     abi: SLOT_FACTORY_ABI,
-    functionName: 'predict',
-    args: payoutInvalid || !wallet ? undefined : [wallet, payout, payRef],
+    functionName: 'predictRequest',
+    args: payoutInvalid || !wallet
+      ? undefined
+      : [
+          wallet, payout, payRef, feeBps ?? 0,
+          (feeBps ?? 0) > 0 && isAddress(feeTo) ? (feeTo) : zeroAddress,
+          maxRewardRaw ?? 0n, amountRaw ?? 0n, cleanLabel, expiresAt,
+        ],
     chainId,
     query: { enabled: !!factory && !payoutInvalid && !!wallet },
   })
 
   const { writeContract, data: txHash, isPending, error, reset } = useWriteContract()
-  const { isLoading: confirming, isSuccess } = useWaitForTransactionReceipt({ hash: txHash, chainId })
+  const { data: receipt, isLoading: confirming, isSuccess } = useWaitForTransactionReceipt({ hash: txHash, chainId })
 
   const submitted = useRef<StoredSlot | undefined>(undefined)
   const handledHash = useRef<string | undefined>(undefined)
@@ -181,11 +195,22 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
   useEffect(() => {
     if (!isSuccess || !txHash || handledHash.current === txHash || !submitted.current) return
     handledHash.current = txHash
-    const req = submitted.current
+    // The deployed slot comes from the factory's RequestCreated log — never
+    // from the earlier predict call, which can go stale if the form changed.
+    const created = receipt
+      ? parseEventLogs({ abi: SLOT_FACTORY_ABI, logs: receipt.logs })
+          .find((log) => log.address.toLowerCase() === factory?.toLowerCase() && log.eventName === 'RequestCreated')
+      : undefined
+    const slotAddr = (created?.args as { slot?: string } | undefined)?.slot
+    if (!slotAddr) {
+      toast.error('Link created but its address could not be read — check the transaction on the explorer.')
+      return
+    }
+    const req = { ...submitted.current, address: slotAddr }
     setCreated(req)
     onCreated(req)
     toast.success('Payment link created')
-  }, [isSuccess, txHash, onCreated])
+  }, [isSuccess, txHash, onCreated, receipt, factory])
 
   const valid =
     !!factory &&
@@ -197,6 +222,40 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
     !maxRewardInvalid &&
     !!predicted
 
+  // Live cost lines: what creating costs the merchant (gas), and what the
+  // collector's network fee will be (210k gas at base fee + tip).
+  const { data: gasPrice } = useGasPrice({ chainId })
+  const { data: head } = useBlock({ chainId, watch: true })
+  const createCall =
+    valid && factory && wallet && feeBps !== null && maxRewardRaw !== null
+      ? encodeFunctionData({
+          abi: SLOT_FACTORY_ABI,
+          functionName: 'createRequest',
+          args: [
+            payout, payRef, feeBps,
+            feeBps > 0 ? (feeTo as `0x${string}`) : zeroAddress,
+            maxRewardRaw, amountRaw ?? 0n, cleanLabel, expiresAt,
+          ],
+        })
+      : undefined
+  const { data: gasEstimate } = useEstimateGas({
+    to: factory ?? undefined,
+    account: wallet,
+    data: createCall,
+    chainId,
+    query: { enabled: !!createCall },
+  })
+  const createCost =
+    gasPrice !== undefined ? ((gasEstimate ?? 235_000n) * gasPrice) / 1_000_000_000_000n : undefined
+  const baseFee = head?.baseFeePerGas ?? undefined
+  // Collector sweep gas-equivalent measured on the Arc mainnet fork
+  // (test_Fork_GasRefundCoversRealCost_WithFee: 330,450) rounded up ~5%.
+  const COLLECT_GAS = 347_000n
+  const networkFee =
+    baseFee !== undefined && typeof factoryTip === 'bigint'
+      ? (COLLECT_GAS * baseFee) / 1_000_000_000_000n + factoryTip
+      : undefined
+
   const handleCreate = () => {
     if (!valid || !factory || feeBps === null || maxRewardRaw === null || !predicted) return
     submitted.current = {
@@ -207,8 +266,6 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
       createdAt: Date.now(),
       onchain: true,
     }
-    const days = { none: 0, '1d': 1, '7d': 7, '30d': 30 }[expiry]
-    const expiresAt = days === 0 ? 0n : BigInt(Math.floor(Date.now() / 1000) + days * 86_400)
     writeContract({
       address: factory,
       abi: SLOT_FACTORY_ABI,
@@ -340,7 +397,7 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
               <select
                 id="cr-expiry"
                 value={expiry}
-                onChange={(e) => setExpiry(e.target.value as typeof expiry)}
+                onChange={(e) => pickExpiry(e.target.value as typeof expiry)}
                 className={inputClass}
                 style={inputStyle()}
               >
@@ -526,6 +583,11 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
                 {isPending ? 'Confirm in your wallet…' : confirming ? 'Creating…' : 'Create payment link'}
               </Button>
             )}
+            {createCost !== undefined && !wrongChain && (
+              <p className="text-center text-xs text-ink/80">
+                Creating this link: ~{formatUsdc6(createCost)} USDC from your wallet
+              </p>
+            )}
 
             {txHash && confirming && (
               <a
@@ -543,7 +605,7 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
 
       {/* Live receipt preview — only when form is visible */}
       {!!wallet && !created && (
-        <ReceiptPreview amount={amount} label={label} />
+        <ReceiptPreview amount={amount} label={label} networkFee={networkFee} />
       )}
     </div>
   )

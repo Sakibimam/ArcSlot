@@ -13,6 +13,7 @@ vi.mock('@/lib/chains', async (orig) => ({
   getFactoryAddress: (id: number) => factories[id],
 }))
 
+import { encodeAbiParameters, pad, toEventSelector } from 'viem'
 import { CreateRequest } from './CreateRequest'
 
 const ME = '0x1111111111111111111111111111111111111111'
@@ -24,7 +25,7 @@ const createBtn = () => screen.getByRole('button', { name: /create payment link/
 beforeEach(() => {
   resetWagmi()
   wagmiState.account = { address: ME, chainId: 5042002 }
-  wagmiState.readByFn = { predict: PREDICTED }
+  wagmiState.readByFn = { predictRequest: PREDICTED }
 })
 
 describe('CreateRequest', () => {
@@ -83,7 +84,7 @@ describe('CreateRequest', () => {
   // Circle blacklists some addresses, even the USDC contract itself; a slot
   // paying out to one would quarantine and could lock the payment for good.
   it('refuses a payout address that USDC has blacklisted', () => {
-    wagmiState.readByFn = { predict: PREDICTED, isBlacklisted: true }
+    wagmiState.readByFn = { predictRequest: PREDICTED, isBlacklisted: true }
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /change/i }))
     fill(/payout address/i, '0x3600000000000000000000000000000000000000')
@@ -97,7 +98,7 @@ describe('CreateRequest', () => {
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
     fireEvent.click(screen.getByRole('button', { name: /change/i }))
     fill(/payout address/i, OTHER)
-    const predicts = wagmiState.readCalls.filter((c) => c.functionName === 'predict')
+    const predicts = wagmiState.readCalls.filter((c) => c.functionName === 'predictRequest')
     const predict = predicts[predicts.length - 1]
     expect(predict?.args?.[0]).toBe(ME)
     expect(predict?.args?.[1]).toBe(OTHER)
@@ -157,7 +158,10 @@ describe('CreateRequest', () => {
     fill(/what is it for/i, 'Invoice #42')
     fireEvent.click(createBtn())
     wagmiState.write = { data: '0xabc', isPending: false, error: null }
-    wagmiState.waitReceipt = { data: {}, isLoading: false, isSuccess: true }
+    wagmiState.waitReceipt = {
+      data: { logs: [createdLog(FACTORY, PREDICTED)] },
+      isLoading: false, isSuccess: true,
+    }
     rerender(<CreateRequest chainId={5042002} onCreated={onCreated} />)
     rerender(<CreateRequest chainId={5042002} onCreated={onCreated} />)
 
@@ -168,7 +172,51 @@ describe('CreateRequest', () => {
     expect(screen.getByText(/payment link ready/i)).toBeInTheDocument()
     expect(screen.getByTestId('pay-link').textContent).toMatch(new RegExp(`#/pay/5042002/${PREDICTED}$`))
   })
+
+  it('uses the slot from the receipt log, not a stale predict result', () => {
+    const DEPLOYED = '0x4444444444444444444444444444444444444444'
+    const onCreated = vi.fn()
+    const { rerender } = render(<CreateRequest chainId={5042002} onCreated={onCreated} />)
+    fill(/amount/i, '1')
+    fireEvent.click(createBtn())
+    wagmiState.write = { data: '0xabc', isPending: false, error: null }
+    wagmiState.waitReceipt = {
+      data: { logs: [createdLog(FACTORY, DEPLOYED)] },
+      isLoading: false, isSuccess: true,
+    }
+    rerender(<CreateRequest chainId={5042002} onCreated={onCreated} />)
+    expect(onCreated).toHaveBeenCalledWith(expect.objectContaining({ address: DEPLOYED }))
+    expect(screen.getByTestId('pay-link').textContent).toMatch(new RegExp(`#/pay/5042002/${DEPLOYED}$`))
+  })
+
+  it('does not produce a link when the factory event is missing from the receipt', () => {
+    const onCreated = vi.fn()
+    const { rerender } = render(<CreateRequest chainId={5042002} onCreated={onCreated} />)
+    fill(/amount/i, '1')
+    fireEvent.click(createBtn())
+    wagmiState.write = { data: '0xabc', isPending: false, error: null }
+    wagmiState.waitReceipt = { data: { logs: [] }, isLoading: false, isSuccess: true }
+    rerender(<CreateRequest chainId={5042002} onCreated={onCreated} />)
+    expect(onCreated).not.toHaveBeenCalled()
+    expect(screen.queryByText(/payment link ready/i)).not.toBeInTheDocument()
+  })
 })
+
+function createdLog(factory: string, slot: string) {
+  // event RequestCreated(address indexed slot, address indexed creator,
+  //   address indexed merchant, uint256 amount, string label, uint64 expiresAt)
+  const topics = [
+    toEventSelector('RequestCreated(address,address,address,uint256,string,uint64)'),
+    pad(slot as `0x${string}`),
+    pad(ME),
+    pad(ME),
+  ]
+  const data = encodeAbiParameters(
+    [{ type: 'uint256' }, { type: 'string' }, { type: 'uint64' }],
+    [0n, 'x', 0n],
+  )
+  return { address: factory, data, topics, blockHash: '0x0', blockNumber: 1n, logIndex: 0, transactionHash: '0xabc', transactionIndex: 0, removed: false }
+}
 
 describe('CreateRequest — quantum-safe vault payouts', () => {
   const VAULT = '0x00000000000000000000000000000000000000aa'
@@ -246,6 +294,8 @@ describe('CreateRequest — live receipt preview', () => {
   })
 
   it('shows the receive amount derived from the typed amount', () => {
+    wagmiState.block = { baseFeePerGas: 0n }
+    wagmiState.readByFn = { ...wagmiState.readByFn, tip: 20_000n }
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
     fill(/amount/i, '1000')
     // An estimate (the real fee depends on gas), so it must say so.

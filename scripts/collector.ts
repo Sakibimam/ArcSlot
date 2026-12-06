@@ -18,7 +18,9 @@ import { formatUsdc6 } from '../src/lib/slot-logic'
 const NETWORK = process.env.NETWORK === 'mainnet' ? 'mainnet' : 'testnet'
 const chain = NETWORK === 'mainnet' ? arc : arcTestnet
 const RPC = process.env.RPC ?? (NETWORK === 'mainnet' ? 'https://rpc.mainnet.arc.io' : 'https://rpc.testnet.arc.io')
-const FACTORY = (process.env.FACTORY ?? '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3') as Hex
+// Every factory a slot may live under, newest first: v10 then v9.
+const FACTORIES = (process.env.FACTORIES ?? '0x674c5371813bdF8264831FB9B055a0006645F14a,0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3')
+  .split(',').map((a) => a.trim() as Hex)
 const USDC = '0x3600000000000000000000000000000000000000' as Hex
 const PRIORITY_FEE = BigInt(process.env.PRIORITY_FEE_WEI ?? 1_000_000_000) // 1 gwei
 const INTERVAL_MS = Number(process.env.INTERVAL_SECONDS ?? 30) * 1000
@@ -37,10 +39,16 @@ let earned = 0n
 let collections = 0
 
 async function allSlots(): Promise<Hex[]> {
-  const count = await pub.readContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'slotCount' })
   const out: Hex[] = []
-  for (let offset = 0n; offset < count; offset += PAGE) {
-    out.push(...(await pub.readContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'slotsPage', args: [offset, PAGE] })))
+  const seen = new Set<string>()
+  for (const factory of FACTORIES) {
+    const count = await pub.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotCount' })
+    for (let offset = 0n; offset < count; offset += PAGE) {
+      for (const s of await pub.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotsPage', args: [offset, PAGE] })) {
+        const k = (s as string).toLowerCase()
+        if (!seen.has(k)) { seen.add(k); out.push(s) }
+      }
+    }
   }
   return out
 }
@@ -94,7 +102,7 @@ async function collect(slot: Hex): Promise<void> {
 
 async function round(): Promise<void> {
   const slots = await allSlots()
-  const minSweep = await pub.readContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'minSweep' })
+  const minSweep = await pub.readContract({ address: FACTORIES[0], abi: SLOT_FACTORY_ABI, functionName: 'minSweep' })
   const todo = candidates(await states(slots), minSweep)
   console.log(`[${new Date().toISOString()}] ${slots.length} slots, ${todo.length} ready to collect`)
   for (const s of todo) await collect(s.slot as Hex)

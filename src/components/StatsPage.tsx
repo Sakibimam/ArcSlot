@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Header, AppFooter } from '@/components/Header'
 import { Button } from '@/components/ui'
 import { ARC_MAINNET_ID, ARC_TESTNET_ID, getFactoryAddress } from '@/lib/chains'
+import { factoryCandidates } from '@/lib/factories'
 import { formatUsdc6 } from '@/lib/slot-logic'
 import { type NetworkStats, loadNetworkStats } from '@/lib/stats'
 
@@ -13,7 +14,10 @@ const loadLive: Loader = async (chainId) => {
   // loaded on demand, so importing this page never builds the wallet config (and tests can mock wagmi)
   const [{ getPublicClient }, { config }] = await Promise.all([import('wagmi/actions'), import('@/config')])
   const client = getPublicClient(config, { chainId: chainId as never })
-  return loadNetworkStats(client as never, factory)
+  return loadNetworkStats(
+    client as never,
+    factoryCandidates(chainId as typeof ARC_MAINNET_ID).map((f) => f.factory),
+  )
 }
 
 const NETWORKS = [

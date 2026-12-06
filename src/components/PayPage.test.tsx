@@ -21,10 +21,17 @@ const ME = '0x1111111111111111111111111111111111111111'
 const USDC = '0x3600000000000000000000000000000000000000'
 
 type ChainRequest = { exists: boolean; creator: string; merchant: string; amount: bigint; createdAt: bigint; expiresAt: bigint; label: string }
-function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false } = {}) {
+function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false, candidates = 6 } = {}) {
+  // Layout: merchant, balance, totalCollected, then (isSlot, requestOf) per
+  // factory candidate; the request lives under the first factory that claims it.
+  const mine = (i: number) => (i === 0 ? isSlot : legacySlot && i === 1)
+  const pairs = Array.from({ length: candidates }, (_, i) => [
+    { result: mine(i) },
+    { result: mine(i) ? request : undefined },
+  ])
   wagmiState.readContracts = {
     isLoading: false, isError,
-    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, { result: request }, { result: isSlot }, { result: legacySlot }],
+    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, ...pairs.flat()],
   }
 }
 /** Make MERCHANT a genuine SlotVault clone on-chain. */
@@ -75,7 +82,7 @@ describe('PayPage', () => {
   it('our factory confirms the slot but the merchant read failed: retry, don\'t call it invalid', () => {
     wagmiState.readContracts = {
       isLoading: false, isError: false,
-      data: [{ status: 'failure', error: new Error('rate limited'), result: undefined }, { result: 0n }, { result: 0n }, { result: undefined }, { status: 'success', result: true }, { result: false }],
+      data: [{ status: 'failure', error: new Error('rate limited'), result: undefined }, { result: 0n }, { result: 0n }, { status: 'success', result: true }, { result: undefined }, { result: false }],
     }
     render(<PayPage {...props} />)
     expect(screen.getByText(/can.t reach arc right now/i)).toBeInTheDocument()

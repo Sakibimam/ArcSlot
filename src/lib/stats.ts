@@ -34,19 +34,29 @@ interface StatsClient {
 
 const PAGE = 200n // requests per page and per multicall (2 reads each)
 
-export async function loadNetworkStats(client: StatsClient, factory: `0x${string}`): Promise<NetworkStats> {
-  const count = (await client.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotCount' })) as bigint
+/** Totals across the current factory and every legacy factory — a slot exists
+ *  under exactly one of them, so summing pages never double counts. */
+export async function loadNetworkStats(client: StatsClient, factories: readonly `0x${string}`[]): Promise<NetworkStats> {
   const rows: { collected: bigint; balance: bigint }[] = []
-  for (let offset = 0n; offset < count; offset += PAGE) {
-    const slots = (await client.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotsPage', args: [offset, PAGE] })) as `0x${string}`[]
-    const results = (await client.multicall({
-      allowFailure: false,
-      contracts: slots.flatMap((s) => [
-        { address: s, abi: SLOT_ABI, functionName: 'totalCollected' },
-        { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [s] },
-      ]),
-    })) as bigint[]
-    for (let i = 0; i < slots.length; i++) rows.push({ collected: results[2 * i], balance: results[2 * i + 1] })
+  const seen = new Set<string>()
+  for (const factory of factories) {
+    const count = (await client.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotCount' })) as bigint
+    for (let offset = 0n; offset < count; offset += PAGE) {
+      const page = (await client.readContract({ address: factory, abi: SLOT_FACTORY_ABI, functionName: 'slotsPage', args: [offset, PAGE] })) as `0x${string}`[]
+      const slots = page.filter((s) => {
+        const k = s.toLowerCase()
+        return !seen.has(k) && seen.add(k)
+      })
+      if (slots.length === 0) continue
+      const results = (await client.multicall({
+        allowFailure: false,
+        contracts: slots.flatMap((s) => [
+          { address: s, abi: SLOT_ABI, functionName: 'totalCollected' },
+          { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [s] },
+        ]),
+      })) as bigint[]
+      for (let i = 0; i < slots.length; i++) rows.push({ collected: results[2 * i], balance: results[2 * i + 1] })
+    }
   }
   return summarize(rows)
 }

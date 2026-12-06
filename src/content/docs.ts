@@ -15,7 +15,7 @@ import {
 export const DOCS_UPDATED = '2026-10-27'
 export const DOCS_VERSION = 'v9'
 /** Slot implementation (EIP-1167 template). Not read by the app, so it lives here. */
-export const SLOT_IMPL = '0x5B4f7e9F90c404F4C4926D2d039218de34567566'
+export const SLOT_IMPL = '0xF0762F0b5922aa718E7AaE09Fde671068E68613B'
 
 const FACTORY = FACTORY_ADDRESSES[ARC_TESTNET_ID]
 const VAULT_FACTORY = VAULT_FACTORY_ADDRESSES[ARC_TESTNET_ID]
@@ -143,7 +143,7 @@ export const DOCS: DocSection[] = [
     summary: 'From createRequest to the merchant\'s wallet, step by step.',
     blocks: [
       { type: 'steps', items: [
-        { title: 'Create', text: '`SlotFactory.createRequest` deploys a Slot clone at `predict(creator, merchant, payRef)` and records the amount, label (≤ 80 bytes) and optional expiry, attributed to the creator.' },
+        { title: 'Create', text: '`SlotFactory.createRequest` deploys a Slot clone at `predictRequest(creator, merchant, payRef, …)` and records the amount, label (≤ 80 bytes) and optional expiry, attributed to the creator.' },
         { title: 'Pay', text: 'USDC is transferred to the Slot address. Payments can arrive in parts; the app sums them against the requested amount.' },
         { title: 'Collect', text: 'Anyone calls `sweep()` once the balance reaches `minSweep` (0.1 USDC on Arc). The Slot checks Circle\'s blocklist, splits any platform fee, refunds the collector\'s gas plus a tip, and sends the rest to the merchant.' },
         { title: 'Record', text: 'The Slot adds the amount to `totalCollected`, so the request still reads as paid after collection, on any device. Collections by non-merchants are counted on the public leaderboard.' },
@@ -285,12 +285,13 @@ net    = gross − fee − reward              → merchant` },
 function createSlot(address merchant, bytes32 payRef, uint16 feeBps,
     address feeRecipient, uint256 maxReimbursement) returns (address slot);
 
-function predict(address creator, address merchant, bytes32 payRef) view returns (address);
+function predict(address creator, bytes args) view returns (address);
+function predictRequest(address creator, address merchant, bytes32 payRef, uint16 feeBps, address feeRecipient, uint256 maxReimbursement, uint256 amount, string label, uint64 expiresAt) view returns (address);
 function requestOf(address slot) view returns (Request memory);
 function requestsOf(address creator, uint256 offset, uint256 limit) view returns (address[] memory);
 function slotsPage(uint256 offset, uint256 limit) view returns (address[] memory);
 function sweepMany(address[] slots);                       // try/catch per slot
-function recoverSlot(address creator, address merchant, bytes32 payRef); // off Arc only` },
+function recoverSlot(address creator, bytes args); // off Arc only` },
       { type: 'h3', text: 'Slot' },
       { type: 'code', lang: 'solidity', code: `function sweep();                    // collect; reward goes to msg.sender
 function sweepFor(address rewardTo); // rewardTo must be msg.sender (or the factory's caller)
@@ -325,7 +326,7 @@ function rescueToken(address token); // non-USDC only, always to the merchant` }
 #/docs        these docs
 #/stats       live platform stats, read from the contracts` },
       { type: 'p', text: 'Links are hash routes, so they work on any static host without server rewrites. The page reads the amount, label, payee and expiry from `SlotFactory.requestOf(slot)`; anything else in the link is ignored for verified requests. An unknown chain or malformed address shows "This payment link is not valid".' },
-      { type: 'p', text: 'To build a link yourself, call `predict` with your address, the merchant and a fresh 32-byte `payRef`, create the request, then share `#/pay/5042002/<slot>`.' },
+      { type: 'p', text: 'To build a link yourself, call `predictRequest` with your address, the merchant, a fresh 32-byte `payRef` and the same terms, create the request, then share `#/pay/5042002/<slot>`.' },
     ],
   },
   {

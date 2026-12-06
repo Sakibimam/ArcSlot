@@ -1,7 +1,8 @@
 import { useAccount, useReadContracts } from 'wagmi'
 import { Bot, Trophy } from 'lucide-react'
 import { SLOT_FACTORY_ABI } from '@/lib/abis'
-import { type SupportedChainId, getFactoryAddress, networkName, shortAddr } from '@/lib/chains'
+import { factoryCandidates } from '@/lib/factories'
+import { type SupportedChainId, networkName, shortAddr } from '@/lib/chains'
 import { formatUsdc6 } from '@/lib/slot-logic'
 import { Card, CopyButton } from './ui'
 
@@ -12,28 +13,35 @@ const REPO = 'https://github.com/Sakibimam/ArcSlot/blob/main/scripts/collector.t
 
 export function Leaderboard({ chainId }: { chainId: SupportedChainId }) {
   const { address: wallet } = useAccount()
-  const factory = getFactoryAddress(chainId)
+  const factories = factoryCandidates(chainId)
   const { data } = useReadContracts({
-    contracts: factory
-      ? [
-          { address: factory, abi: SLOT_FACTORY_ABI, functionName: 'totalCollections', chainId },
-          { address: factory, abi: SLOT_FACTORY_ABI, functionName: 'totalDelivered', chainId },
-          { address: factory, abi: SLOT_FACTORY_ABI, functionName: 'collectorsPage', args: [0n, 500n], chainId },
-        ]
-      : [],
-    query: { enabled: !!factory, refetchInterval: 15_000 },
+    contracts: factories.flatMap((f) => [
+      { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'totalCollections', chainId },
+      { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'totalDelivered', chainId },
+      { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'collectorsPage', args: [0n, 500n], chainId },
+    ]),
+    query: { enabled: factories.length > 0, refetchInterval: 15_000 },
   })
-  const totalCollections = data?.[0]?.result ?? 0n
-  const totalDelivered = data?.[1]?.result ?? 0n
-  const page = data?.[2]?.result as
-    | readonly [readonly string[], readonly { collections: bigint; delivered: bigint }[]]
-    | undefined
-  const rows: Row[] = (page?.[0] ?? [])
-    .map((collector, i) => ({
-      collector,
-      collections: page![1][i].collections,
-      delivered: page![1][i].delivered,
-    }))
+  let totalCollections = 0n
+  let totalDelivered = 0n
+  const merged = new Map<string, Row>()
+  factories.forEach((_, i) => {
+    totalCollections += (data?.[3 * i]?.result as bigint | undefined) ?? 0n
+    totalDelivered += (data?.[3 * i + 1]?.result as bigint | undefined) ?? 0n
+    const page = data?.[3 * i + 2]?.result as
+      | readonly [readonly string[], readonly { collections: bigint; delivered: bigint }[]]
+      | undefined
+    page?.[0].forEach((collector, j) => {
+      const key = collector.toLowerCase()
+      const prev = merged.get(key)
+      merged.set(key, {
+        collector,
+        collections: (prev?.collections ?? 0n) + page[1][j].collections,
+        delivered: (prev?.delivered ?? 0n) + page[1][j].delivered,
+      })
+    })
+  })
+  const rows: Row[] = [...merged.values()]
     .sort((a, b) =>
       a.collections !== b.collections
         ? b.collections > a.collections ? 1 : -1

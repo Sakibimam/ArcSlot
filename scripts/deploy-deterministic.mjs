@@ -9,7 +9,7 @@
 // would be sent, and sends nothing. Idempotent: anything already deployed is skipped.
 import fs from 'node:fs'
 import { execFileSync } from 'node:child_process'
-import { createPublicClient, createWalletClient, http, concatHex, encodeAbiParameters, getContractAddress, keccak256, toHex, parseGwei, formatUnits } from 'viem'
+import { createPublicClient, createWalletClient, http, concatHex, encodeAbiParameters, getContractAddress, keccak256, parseAbi, toHex, parseGwei, formatUnits } from 'viem'
 import { privateKeyToAccount } from 'viem/accounts'
 
 const D = '0x4e59b44847b379578588920cA78FbF26c0B4956C'
@@ -41,10 +41,12 @@ const chainId = await pub.getChainId()
 if ((await pub.getCode({ address: D })) === undefined) throw new Error('CREATE2 deployer missing on this chain')
 
 execFileSync('forge', ['build'], { stdio: 'ignore' })
-const slotInit = bytecode('Slot')
-const slotImpl = addressOf('Slot', slotInit)
-const factoryInit = concatHex([bytecode('SlotFactory'), encodeAbiParameters([{ type: 'address' }, { type: 'uint256' }, { type: 'uint256' }], [slotImpl, TIP, MIN_SWEEP])])
-const plan = [['Slot', slotInit], ['SlotFactory', factoryInit]]
+// v10: SlotFactory deploys the Slot implementation itself (CREATE nonce 1),
+// so the payments plan is the factory alone — the impl address derives from it.
+const factoryAddr = addressOf('SlotFactory', concatHex([bytecode('SlotFactory'), encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }], [TIP, MIN_SWEEP])]))
+const slotImpl = getContractAddress({ from: factoryAddr, nonce: 1n })
+const factoryInit = concatHex([bytecode('SlotFactory'), encodeAbiParameters([{ type: 'uint256' }, { type: 'uint256' }], [TIP, MIN_SWEEP])])
+const plan = [['SlotFactory', factoryInit]]
 if (ONLY !== 'payments') {
   const vaultInit = bytecode('SlotVault')
   plan.push(['SlotVault', vaultInit], ['VaultFactory', concatHex([bytecode('VaultFactory'), encodeAbiParameters([{ type: 'address' }], [addressOf('SlotVault', vaultInit)])])])
@@ -93,4 +95,21 @@ for (const [name, init] of plan) {
   }
   if (r.status !== 'success' || !deployed || deployed === '0x') throw new Error(`${name} failed: ${hash}`)
   console.log(`${name.padEnd(12)} ${addr}  deployed  tx ${hash}  gas ${r.gasUsed}  cost ${formatUnits(r.gasUsed * r.effectiveGasPrice, 18)} USDC`)
+}
+
+// v10 check: the factory must have self-deployed the Slot implementation at
+// CREATE nonce 1 and expose it through implementation().
+if ((await pub.getCode({ address: slotImpl })) === undefined) {
+  if (DRY) console.log(`Slot impl     ${slotImpl}  would be deployed by the factory's constructor`)
+  else throw new Error(`Slot impl missing at ${slotImpl}`)
+} else {
+  console.log(`Slot impl     ${slotImpl}  exists`)
+}
+if (!DRY) {
+  const impl = /** @type {`0x${string}`} */ (await pub.readContract({
+    address: factoryAddr,
+    abi: parseAbi(['function implementation() view returns (address)']),
+    functionName: 'implementation',
+  }))
+  if (impl.toLowerCase() !== slotImpl.toLowerCase()) throw new Error(`factory.implementation() ${impl} != ${slotImpl}`)
 }

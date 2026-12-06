@@ -7,7 +7,7 @@ import { MainnetNote } from '@/components/MainnetNote'
 import { newerBuildAvailable, reloadOnceFor } from '@/lib/fresh-build'
 import { explainSwitchError, isPhantom } from '@/lib/wallet-help'
 import { ConnectWallet } from './OpenInWallet'
-import { type ContractFunctionParameters, erc20Abi, zeroAddress } from 'viem'
+import { type ContractFunctionParameters, erc20Abi } from 'viem'
 import { QRCodeSVG } from 'qrcode.react'
 import {
   AlertTriangle, Atom, BadgeCheck,
@@ -15,10 +15,11 @@ import {
 } from 'lucide-react'
 import { SLOT_ABI, SLOT_FACTORY_ABI, SLOT_VAULT_ABI } from '@/lib/abis'
 import type { ChainRequest } from '@/lib/use-chain-requests'
+import { factoryCandidates, factoryFromIsSlotReads } from '@/lib/factories'
 import {
-  ARC_TESTNET_ID, type SupportedChainId, LEGACY_FACTORY_ADDRESSES,
+  ARC_TESTNET_ID, type SupportedChainId,
   SLOT_VAULT_IMPL, TESTNET_FAUCET_URL, USDC_ADDRESS,
-  getFactoryAddress, networkName, shortAddr,
+  networkName, shortAddr,
 } from '@/lib/chains'
 import { formatUsdc6, isMinimalProxyTo, isRequestPaid, parseUsdc6, requestTrust, sanitizeLabel } from '@/lib/slot-logic'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
@@ -93,23 +94,24 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   const [mode, setMode] = useState<'wallet' | 'crosschain' | 'manual'>('wallet')
   const [typed, setTyped] = useState('')
 
-  const factory = getFactoryAddress(chainId)
+  const candidates = factoryCandidates(chainId)
   const contracts: (ContractFunctionParameters & { chainId: number })[] = [
     { address: addr, abi: SLOT_ABI, functionName: 'merchant', chainId },
     { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [addr], chainId },
     { address: addr, abi: SLOT_ABI, functionName: 'totalCollected', chainId },
-    { address: factory ?? zeroAddress, abi: SLOT_FACTORY_ABI, functionName: 'requestOf', args: [addr], chainId },
-    { address: factory ?? zeroAddress, abi: SLOT_FACTORY_ABI, functionName: 'isSlot', args: [addr], chainId },
-    ...LEGACY_FACTORY_ADDRESSES[chainId].map((f) => ({
-      address: f, abi: SLOT_FACTORY_ABI, functionName: 'isSlot', args: [addr], chainId,
-    })),
+    ...candidates.flatMap((f) => [
+      { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'isSlot', args: [addr], chainId },
+      { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'requestOf', args: [addr], chainId },
+    ]),
   ]
   const { data, isError, isLoading, refetch } = useReadContracts({
     contracts,
     query: {
       refetchInterval: (query) => {
         const d = query.state.data as { result?: unknown }[] | undefined
-        const [bal, col, req] = [d?.[1]?.result, d?.[2]?.result, d?.[3]?.result as ChainRequest | undefined]
+        const [bal, col] = [d?.[1]?.result, d?.[2]?.result]
+        const req = d?.slice(3).find((r) => (r?.result as ChainRequest | undefined)?.exists)
+          ?.result as ChainRequest | undefined
         const want = req?.exists ? (req.amount > 0n ? req.amount : undefined) : linkAmount
         const paid =
           typeof bal === 'bigint' &&
@@ -125,16 +127,23 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   const slotBalance = typeof balRaw === 'bigint' ? balRaw : undefined
   const collectedRaw = data?.[2]?.result
   const collected = typeof collectedRaw === 'bigint' ? collectedRaw : 0n
-  const chainReq = data?.[3]?.result as ChainRequest | undefined
+  const resolved = factoryFromIsSlotReads(
+    chainId,
+    (data ?? []).slice(3).filter((_, i) => i % 2 === 0),
+  )
+  const resolvedIdx = resolved ? candidates.findIndex((f) => f.factory === resolved.factory) : -1
+  const chainReq = resolvedIdx >= 0
+    ? (data?.[4 + resolvedIdx * 2]?.result as ChainRequest | undefined)
+    : undefined
   const request = chainReq?.exists ? chainReq : undefined
-  const legacySlot = data?.[4]?.result !== true && !!data?.slice(5).some((r) => r?.result === true)
-  const isFactorySlot = data?.[4]?.result === true || legacySlot
+  const legacySlot = !!resolved && resolved.version !== 'v10'
+  const isFactorySlot = !!resolved
   // A failed request to Arc (rate limit, ad blocker, network) is NOT an invalid
   // link: say so and retry, instead of telling the payer the link is bad. The
   // batch reports each call separately, so a single blocked call counts too:
   // only a factory that answered "not mine" makes a link invalid.
   const failed = (r: { status?: string } | undefined) => r?.status === 'failure'
-  const factoryUnknown = !isFactorySlot && !!data?.slice(4).some(failed)
+  const factoryUnknown = !isFactorySlot && !!data?.slice(3).filter((_, i) => i % 2 === 0).some(failed)
   const merchantUnknown = isFactorySlot && failed(data?.[0])
   const unreachable = (isError && data === undefined) || factoryUnknown || merchantUnknown
   const invalid = !unreachable && !isLoading && data !== undefined && (!merchant || !isFactorySlot)

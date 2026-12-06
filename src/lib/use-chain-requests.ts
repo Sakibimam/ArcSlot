@@ -1,9 +1,11 @@
 // Loads the payment requests a wallet created, straight from the SlotFactory's
-// on-chain index, so the dashboard works on any device.
+// on-chain index, so the dashboard works on any device. v10 and legacy
+// factories are merged so existing v9 requests stay listed.
 
-import { useReadContract, useReadContracts } from 'wagmi'
+import { useReadContracts } from 'wagmi'
 import { SLOT_FACTORY_ABI } from './abis'
-import { type SupportedChainId, getFactoryAddress } from './chains'
+import { type SupportedChainId } from './chains'
+import { factoryCandidates } from './factories'
 import type { StoredSlot } from './slot-logic'
 
 const PAGE = 200n
@@ -19,30 +21,40 @@ export interface ChainRequest {
 }
 
 export function useChainRequests(chainId: SupportedChainId, owner: string | undefined): StoredSlot[] {
-  const factory = getFactoryAddress(chainId)
-  const { data: slots } = useReadContract({
-    address: factory ?? undefined,
-    abi: SLOT_FACTORY_ABI,
-    functionName: 'requestsOf',
-    args: owner ? [owner as `0x${string}`, 0n, PAGE] : undefined,
-    chainId,
-    query: { enabled: !!factory && !!owner, refetchInterval: 15_000 },
-  })
-  const list = (slots as readonly string[] | undefined) ?? []
-  const { data } = useReadContracts({
-    contracts: list.map((s) => ({
-      address: factory!,
+  const factories = factoryCandidates(chainId)
+  const { data: lists } = useReadContracts({
+    contracts: factories.map((f) => ({
+      address: f.factory,
       abi: SLOT_FACTORY_ABI,
-      functionName: 'requestOf' as const,
-      args: [s as `0x${string}`] as const,
+      functionName: 'requestsOf' as const,
+      args: [owner as `0x${string}`, 0n, PAGE] as const,
       chainId,
     })),
-    query: { enabled: !!factory && list.length > 0 },
+    query: { enabled: !!owner && factories.length > 0, refetchInterval: 15_000 },
   })
-  if (!owner || !factory) return []
+  const perFactory: { factory: `0x${string}`; address: string }[] = []
+  factories.forEach((f, i) => {
+    for (const s of (lists?.[i]?.result as readonly string[] | undefined) ?? [])
+      perFactory.push({ factory: f.factory, address: s })
+  })
+  // Dedupe by slot address (a slot can only live under one factory anyway).
+  const seen = new Set<string>()
+  const slots = perFactory.filter(({ address }) => !seen.has(address.toLowerCase()) && seen.add(address.toLowerCase()))
+
+  const { data } = useReadContracts({
+    contracts: slots.map(({ factory, address }) => ({
+      address: factory,
+      abi: SLOT_FACTORY_ABI,
+      functionName: 'requestOf' as const,
+      args: [address as `0x${string}`] as const,
+      chainId,
+    })),
+    query: { enabled: slots.length > 0 },
+  })
+  if (!owner || factories.length === 0) return []
 
   const out: StoredSlot[] = []
-  list.forEach((address, i) => {
+  slots.forEach(({ address }, i) => {
     const r = data?.[i]?.result as ChainRequest | undefined
     if (!r?.exists) return
     out.push({
@@ -53,5 +65,5 @@ export function useChainRequests(chainId: SupportedChainId, owner: string | unde
       createdAt: Number(r.createdAt) * 1000,
     })
   })
-  return out.reverse()
+  return out.sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))
 }

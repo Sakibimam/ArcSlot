@@ -21,7 +21,7 @@ describe('StatsPage', () => {
     expect(within(main).getByTestId('received')).toHaveTextContent('1.00')
     expect(within(main).getByTestId('requests')).toHaveTextContent('2')
     expect(within(main).getByTestId('paid')).toHaveTextContent('1')
-    expect(within(main).getByRole('link', { name: /verify on explorer\.arc\.io/i })).toHaveAttribute('href', 'https://explorer.arc.io/address/0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3')
+    expect(within(main).getByRole('link', { name: /verify on explorer\.arc\.io/i })).toHaveAttribute('href', 'https://explorer.arc.io/address/0x674c5371813bdF8264831FB9B055a0006645F14a')
   })
 
   it('labels testnet as test money, shown below mainnet', async () => {

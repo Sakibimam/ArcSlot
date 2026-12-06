@@ -11,12 +11,14 @@ import { walletPage, connect } from './e2e-wallet.mjs'
 if (process.env.MAINNET_DEMO !== '1') throw new Error('this moves real USDC on Arc mainnet: set MAINNET_DEMO=1 to confirm')
 const APP_URL = process.env.APP_URL ?? 'https://arc-slot-three.vercel.app/'
 const SHOTS = process.env.SHOTS_DIR
-const AMOUNT = '1'
+const AMOUNT = process.env.AMOUNT ?? '1'
 const LABEL = 'ArcSlot mainnet demo'
 const MAINNET = { [arc.id]: { chain: arc, rpc: 'https://rpc.mainnet.arc.io' } }
 const opts = { chains: MAINNET, initialChain: arc.id }
 
-const envKey = fs.readFileSync('.env', 'utf8').split('\n').find((l) => l.startsWith('PRIVATE_KEY=')).slice('PRIVATE_KEY='.length).trim()
+const envKey = process.env.KEY_FILE
+  ? JSON.parse(fs.readFileSync(process.env.KEY_FILE, 'utf8'))[0].private_key
+  : fs.readFileSync('.env', 'utf8').split('\n').find((l) => l.startsWith('PRIVATE_KEY=')).slice('PRIVATE_KEY='.length).trim()
 const payerKey = JSON.parse(fs.readFileSync(process.env.PAYER_KEY_FILE, 'utf8'))[0].private_key
 const shot = async (page, n) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/mainnet-${n}.png`, fullPage: true }) }
 const step = (msg) => console.log(`\n▶ ${msg}`)
@@ -45,7 +47,7 @@ try {
   await payer.page.goto(link)
   await payer.page.getByRole('heading', { name: LABEL }).waitFor({ timeout: 30_000 })
   await connect(payer.page)
-  await payer.page.getByRole('button', { name: /pay 1(\.0+)? usdc/i }).click()
+  await payer.page.getByRole('button', { name: new RegExp(`pay ${AMOUNT.replace('.', '\\.')}(0+)? usdc`, 'i') }).click()
   await payer.page.getByText(/payment (sent|received)/i).waitFor({ timeout: 90_000 })
   await shot(payer.page, '2-paid')
 

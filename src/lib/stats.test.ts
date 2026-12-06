@@ -29,7 +29,7 @@ describe('loadNetworkStats', () => {
 
   it('reads every request from the factory in pages and batches the per-request reads', async () => {
     const client = fakeClient()
-    const s = await loadNetworkStats(client, '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3')
+    const s = await loadNetworkStats(client, ['0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3'])
     expect(s.requests).toBe(450)
     expect(s.paid).toBe(450)
     expect(s.received).toBe(450n * 1_500_000n)
@@ -38,9 +38,30 @@ describe('loadNetworkStats', () => {
     for (const [call] of client.multicall.mock.calls) expect(call.contracts.length).toBeLessThanOrEqual(400)
   })
 
+  it('merges several factories without double counting', async () => {
+    const byFactory: Record<string, string[]> = {
+      '0x674c5371813bdf8264831fb9b055a0006645f14a': slots.slice(0, 100),
+      '0x849ee5aed72d1ba5ada092e0d68c4b2d161be9c3': [slots[0], slots[150]],
+    }
+    const client = {
+      readContract: vi.fn(({ address, functionName, args }: { address: string; functionName: string; args?: readonly bigint[] }) => {
+        const list = byFactory[address.toLowerCase()] ?? []
+        if (functionName === 'slotCount') return Promise.resolve(BigInt(list.length))
+        const [offset, limit] = args as bigint[]
+        return Promise.resolve(list.slice(Number(offset), Number(offset + limit)))
+      }),
+      multicall: vi.fn(({ contracts }: { contracts: { functionName: string }[] }) =>
+        Promise.resolve(contracts.map((c) => (c.functionName === 'totalCollected' ? 1_000_000n : 0n)))),
+    }
+    const s = await loadNetworkStats(client, ['0x674c5371813bdF8264831FB9B055a0006645F14a', '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3'])
+    // 100 v10 slots + 1 unique v9 slot (the duplicate is counted once)
+    expect(s.requests).toBe(101)
+    expect(s.received).toBe(101n * 1_000_000n)
+  })
+
   it('a factory with no requests yet', async () => {
     const client = { readContract: vi.fn(() => Promise.resolve(0n)), multicall: vi.fn() }
-    expect((await loadNetworkStats(client, '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3')).requests).toBe(0)
+    expect((await loadNetworkStats(client, ['0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3'])).requests).toBe(0)
     expect(client.multicall).not.toHaveBeenCalled()
   })
 })

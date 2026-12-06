@@ -79,7 +79,7 @@ describe('App', () => {
       { address: SLOT, chainId: 5042002, label: 'Coffee', amount: 3_000_000n },
       { address: '0x00000000000000000000000000000000000000aa', chainId: 5042, label: 'Mainnet one' },
     ])
-    wagmiState.readContracts = { data: [{ result: false }, { result: 100_000n }, { result: 0n }], isLoading: false, isError: false }
+    wagmiState.readContractsByFn = { requestOf: { exists: false }, isSlot: false, balanceOf: 100_000n, totalCollected: 0n }
     render(<App />)
     expect(screen.getByText('Coffee')).toBeInTheDocument()
     expect(screen.queryByText('Mainnet one')).not.toBeInTheDocument()
@@ -87,7 +87,7 @@ describe('App', () => {
 
   it('renders the payer page for a pay link', () => {
     window.location.hash = `#/pay/5042002/${SLOT}?amount=1&for=Coffee`
-    wagmiState.readContracts = { data: [{ result: '0x6192176de4b9f8Ac224521d13fc3979F7275E63b' }, { result: 0n }, { result: 0n }, { result: undefined }, { result: true }], isLoading: false, isError: false }
+    wagmiState.readContractsByFn = { merchant: '0x6192176de4b9f8Ac224521d13fc3979F7275E63b', balanceOf: 0n, totalCollected: 0n, isSlot: true }
     render(<App />)
     expect(screen.getByRole('heading', { name: 'Coffee' })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /create a payment link/i })).not.toBeInTheDocument()
@@ -95,7 +95,7 @@ describe('App', () => {
 
   it('follows hash changes', () => {
     render(<App />)
-    wagmiState.readContracts = { data: [{ result: '0x6192176de4b9f8Ac224521d13fc3979F7275E63b' }, { result: 0n }, { result: 0n }, { result: undefined }, { result: true }], isLoading: false, isError: false }
+    wagmiState.readContractsByFn = { merchant: '0x6192176de4b9f8Ac224521d13fc3979F7275E63b', balanceOf: 0n, totalCollected: 0n, isSlot: true }
     act(() => {
       window.location.hash = `#/pay/5042002/${SLOT}?for=Tea`
       window.dispatchEvent(new HashChangeEvent('hashchange'))
@@ -138,10 +138,9 @@ describe('App — requests from the chain', () => {
   it('shows requests created on another device', () => {
     const ME = '0x1111111111111111111111111111111111111111'
     wagmiState.account = { address: ME, chainId: 5042002 }
-    wagmiState.readByFn = { requestsOf: ['0x00000000000000000000000000000000000000a1'] }
-    wagmiState.readContracts = {
-      isLoading: false, isError: false,
-      data: [{ result: { exists: true, creator: ME, merchant: ME, amount: 1_000_000n, createdAt: 100n, expiresAt: 0n, label: 'From my phone' } }],
+    wagmiState.readContractsByFn = {
+      requestsOf: ['0x00000000000000000000000000000000000000a1'],
+      requestOf: { exists: true, creator: ME, merchant: ME, amount: 1_000_000n, createdAt: 100n, expiresAt: 0n, label: 'From my phone' },
     }
     render(<App />)
     expect(screen.getByText('From my phone')).toBeInTheDocument()
@@ -151,7 +150,7 @@ describe('App — requests from the chain', () => {
 describe('App — collectors page', () => {
   it('renders the leaderboard at #/collect', () => {
     window.location.hash = '#/collect'
-    wagmiState.readContracts = { isLoading: false, isError: false, data: [{ result: 0n }, { result: 0n }, { result: [[], []] }] }
+    wagmiState.readContractsByFn = { totalCollections: 0n, totalDelivered: 0n, collectorsPage: [[], []] }
     render(<App />)
     expect(screen.getByRole('heading', { name: /collectors/i })).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: /create a payment link/i })).not.toBeInTheDocument()

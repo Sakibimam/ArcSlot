@@ -18,12 +18,23 @@ const VAULT = '0x00000000000000000000000000000000000000b2'
 const REF = `0x${'77'.repeat(32)}`
 
 const CREATOR = '0x2222222222222222222222222222222222222222'
-/** [merchant, payRef, creatorOf, Base Sepolia, Ethereum Sepolia, Arbitrum Sepolia] (sourceChainsFor order) */
-function reads(merchant: string, stray: [bigint, bigint, bigint]) {
+const V10_FACTORY = '0x674c5371813bdF8264831FB9B055a0006645F14a'
+const ARGS = `0x${'ab'.repeat(160)}` // v10 clone args blob
+
+/** [merchant, payRef, …stray balances (sourceChainsFor order), …isSlot per
+ *  factory candidate]. resolvedIdx picks which candidate claims the slot:
+ *  0 = v10, 1 = v9. Dependent reads (creatorOf / slotArgs) come from
+ *  readContractsByFn. */
+function reads(merchant: string, stray: bigint[], resolvedIdx = 1, candidates = 6) {
   wagmiState.readContracts = {
     isLoading: false, isError: false,
-    data: [{ result: merchant }, { result: REF }, { result: CREATOR }, ...stray.map((r) => ({ result: r }))],
+    data: [
+      { result: merchant }, { result: REF },
+      ...stray.map((r) => ({ result: r })),
+      ...Array.from({ length: candidates }, (_, i) => ({ result: i === resolvedIdx })),
+    ],
   }
+  wagmiState.readContractsByFn = { creatorOf: CREATOR, slotArgs: ARGS }
 }
 
 beforeEach(() => {
@@ -106,11 +117,7 @@ describe('RecoverPanel', () => {
   it('recovers a wallet payout on Arc mainnet, where there is no vault factory yet', async () => {
     wagmiState.account = { ...wagmiState.account, chainId: 5042 }
     // [merchant, payRef, creatorOf, Base, Ethereum, Arbitrum, Optimism, Polygon, Avalanche]
-    wagmiState.readContracts = {
-      isLoading: false, isError: false,
-      data: [{ result: ME }, { result: REF }, { result: CREATOR },
-        { result: 50_000n }, { result: 0n }, { result: 0n }, { result: 0n }, { result: 0n }, { result: 0n }],
-    }
+    reads(ME, [50_000n, 0n, 0n, 0n, 0n, 0n], 1, 2)
     render(<RecoverPanel arcChainId={5042} slot={SLOT} />)
     fireEvent.click(screen.getByRole('button', { name: /recover/i }))
     expect(await screen.findByText(/recovered 0\.05 usdc on base/i)).toBeInTheDocument()
@@ -118,6 +125,16 @@ describe('RecoverPanel', () => {
     const run = vi.mocked(executeRecovery).mock.calls[0][1]
     expect(run).toMatchObject({ steps: ['createSlot', 'collect'], chainId: 8453, slot: SLOT, merchant: ME })
     expect(run.vaultFactory).toBeUndefined() // mainnet has no vault factory; wallet recovery doesn't need one
+  })
+
+  it('v10 slot: passes the factory-resolved version and the slot args blob', async () => {
+    reads(ME, [0n, 50_000n, 0n], 0)
+    render(<RecoverPanel arcChainId={5042002} slot={SLOT} />)
+    fireEvent.click(screen.getByRole('button', { name: /recover/i }))
+    expect(await screen.findByText(/recovered 0\.05 usdc on ethereum sepolia/i)).toBeInTheDocument()
+    expect(vi.mocked(probeRecovery).mock.calls[0][1]).toMatchObject({ factory: V10_FACTORY, version: 'v10', args: ARGS })
+    const run = vi.mocked(executeRecovery).mock.calls[0][1]
+    expect(run).toMatchObject({ factory: V10_FACTORY, version: 'v10', args: ARGS })
   })
 
   it('asks for the vault backup when the vault settings are missing on this device', async () => {

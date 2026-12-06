@@ -3,7 +3,8 @@ import { useAccount, useReadContracts, useSignMessage, useSwitchChain, useWriteC
 import { type ContractFunctionParameters, erc20Abi } from 'viem'
 import { LifeBuoy } from 'lucide-react'
 import { SLOT_ABI, SLOT_FACTORY_ABI } from '@/lib/abis'
-import { type SupportedChainId, getFactoryAddress, getVaultFactoryAddress } from '@/lib/chains'
+import { type SupportedChainId, getVaultFactoryAddress } from '@/lib/chains'
+import { factoryCandidates, factoryFromIsSlotReads } from '@/lib/factories'
 import { type SourceChain, sourceChainsFor } from '@/lib/crosschain'
 import { type RecoveryStep, planRecovery } from '@/lib/recovery'
 import { executeRecovery, probeRecovery } from '@/lib/recovery-exec'
@@ -35,24 +36,39 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
   const chains = sourceChainsFor(arcChainId)
   const usdcOn = (c: SourceChain) => getUsdc(c.chainId)?.address as Hex
 
+  const candidates = factoryCandidates(arcChainId)
   const contracts: (ContractFunctionParameters & { chainId: number })[] = [
     { address: slot as Hex, abi: SLOT_ABI, functionName: 'merchant', chainId: arcChainId },
     { address: slot as Hex, abi: SLOT_ABI, functionName: 'payRef', chainId: arcChainId },
-    {
-      address: (getFactoryAddress(arcChainId) ?? slot) as Hex,
-      abi: SLOT_FACTORY_ABI, functionName: 'creatorOf', args: [slot], chainId: arcChainId,
-    },
     ...chains.map((c) => ({
       address: usdcOn(c), abi: erc20Abi, functionName: 'balanceOf', args: [slot as Hex], chainId: c.chainId,
+    })),
+    ...candidates.map((f) => ({
+      address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'isSlot', args: [slot as Hex], chainId: arcChainId,
     })),
   ]
   const { data, refetch } = useReadContracts({ contracts, query: { refetchInterval: 30_000 } })
   const merchant = data?.[0]?.result as string | undefined
   const payRef = data?.[1]?.result as string | undefined
-  const creator = data?.[2]?.result as string | undefined
   const stray = chains
-    .map((chain, i) => ({ chain, amount: data?.[3 + i]?.result }))
+    .map((chain, i) => ({ chain, amount: data?.[2 + i]?.result }))
     .filter((s): s is { chain: SourceChain; amount: bigint } => typeof s.amount === 'bigint' && s.amount > 0n)
+  const resolved = factoryFromIsSlotReads(arcChainId, (data ?? []).slice(2 + chains.length))
+
+  // Once the owning factory is known: creator for the address commitment, and
+  // for v10 the clone args blob that recoverSlot replays on the other chain.
+  const isV10 = resolved?.version === 'v10'
+  const { data: meta } = useReadContracts({
+    contracts: resolved
+      ? ([
+          { address: resolved.factory, abi: SLOT_FACTORY_ABI, functionName: 'creatorOf', args: [slot as Hex], chainId: arcChainId },
+          ...(isV10 ? [{ address: resolved.factory, abi: SLOT_FACTORY_ABI, functionName: 'slotArgs', args: [slot as Hex], chainId: arcChainId }] : []),
+        ] as (ContractFunctionParameters & { chainId: number })[])
+      : [],
+    query: { enabled: !!resolved },
+  })
+  const creator = meta?.[0]?.result as string | undefined
+  const slotArgs = isV10 ? (meta?.[1]?.result as string | undefined) : undefined
 
   const [busy, setBusy] = useState<string | null>(null)
   const [status, setStatus] = useState<Record<string, string>>({})
@@ -70,10 +86,11 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
     : undefined
 
   async function recover(chain: SourceChain) {
-    const factory = getFactoryAddress(arcChainId)
+    const factory = resolved?.factory
     const vaultFactory = getVaultFactoryAddress(arcChainId)
     // The vault factory only matters for vault payouts; mainnet doesn't have one yet.
-    if (!factory || !wallet || !payRef || !merchant || !creator) return
+    if (!factory || !resolved || !wallet || !payRef || !merchant || !creator) return
+    if (isV10 && !slotArgs) return
     if (payout === 'vault' && !vaultFactory) return
     const payee = merchant
     const say = (text: string) => setStatus((s) => ({ ...s, [chain.key]: text }))
@@ -84,7 +101,7 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
         write: (args) => writeContractAsync(args as never),
         signMessage: (digest) => signMessageAsync({ message: { raw: digest } }),
       })
-      const found = await probeRecovery(io, { factory, slot, vault: payout === 'vault' ? record?.vault : undefined, creator, merchant: payee, payRef })
+      const found = await probeRecovery(io, { factory, version: resolved.version, slot, vault: payout === 'vault' ? record?.vault : undefined, creator, merchant: payee, payRef, args: slotArgs })
       const plan = planRecovery({ ...found, payout, vault })
       if (!plan.ok) {
         say(
@@ -100,7 +117,7 @@ export function RecoverPanel({ arcChainId, slot }: RecoverPanelProps) {
       }
       const { recovered: r } = await executeRecovery(
         io,
-        { steps: plan.steps, chainId: chain.chainId, usdc: usdcOn(chain), factory, vaultFactory: vaultFactory ?? undefined, slot, merchant: payee, payRef, wallet, creator, vault },
+        { steps: plan.steps, chainId: chain.chainId, usdc: usdcOn(chain), factory, version: resolved.version, vaultFactory: vaultFactory ?? undefined, slot, merchant: payee, payRef, wallet, creator, args: slotArgs, vault },
         (s) => say(STEP_TEXT[s](chain.name)),
       )
       say(`Recovered ${formatUsdc6(r)} USDC on ${chain.name} to your wallet.`)

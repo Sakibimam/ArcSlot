@@ -32,6 +32,7 @@ function fakeIO(code: Record<string, boolean> = {}, predicted: string = SLOT) {
 }
 
 const CREATOR = '0x2222222222222222222222222222222222222222'
+const ARGS = `0x${'ab'.repeat(160)}` // v10 clone args blob
 const base = { chainId: 11155111, usdc: USDC, factory: FACTORY, vaultFactory: VAULT_FACTORY, slot: SLOT, payRef: REF, wallet: WALLET, creator: CREATOR }
 
 describe('probeRecovery', () => {
@@ -59,6 +60,27 @@ describe('executeRecovery', () => {
     expect(f.writes[1]).toMatchObject({ address: SLOT })
     expect(f.wait).toHaveBeenCalledTimes(2)
     expect(res.recovered).toBe(50_000n)
+  })
+
+  it('v10 slot: predicts with the args blob and replays recoverSlot(creator, args)', async () => {
+    const f = fakeIO({ [FACTORY.toLowerCase()]: true })
+    const res = await executeRecovery(f.io, { ...base, version: 'v10', args: ARGS, merchant: WALLET, steps: ['createSlot', 'collect'] })
+    expect(f.writes.map((w) => w.functionName)).toEqual(['recoverSlot', 'sweep'])
+    expect(f.writes[0]).toMatchObject({ address: FACTORY, args: [CREATOR, ARGS] })
+    expect(res.recovered).toBe(50_000n)
+  })
+
+  it('v10 slot without args cannot be proven — probe refuses', async () => {
+    const { io } = fakeIO({ [FACTORY.toLowerCase()]: true })
+    expect(await probeRecovery(io, { factory: FACTORY, version: 'v10', slot: SLOT, creator: CREATOR, merchant: WALLET, payRef: REF }))
+      .toMatchObject({ addressMatches: false })
+  })
+
+  it('v10 slot: throws when the args blob is missing (before any transaction)', async () => {
+    const f = fakeIO()
+    await expect(executeRecovery(f.io, { ...base, version: 'v10', merchant: WALLET, steps: ['createSlot', 'collect'] }))
+      .rejects.toThrow(/slot args/i)
+    expect(f.writes).toHaveLength(0)
   })
 
   it('wallet merchant: recovers without a vault factory (Arc mainnet has none yet)', async () => {

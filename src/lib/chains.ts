@@ -21,15 +21,18 @@ export function getChainMeta(chainId: SupportedChainId) {
 
 // Factory addresses (CREATE2: the same on every chain). Zero address = not deployed.
 export const FACTORY_ADDRESSES: Record<SupportedChainId, `0x${string}`> = {
-  [ARC_MAINNET_ID]: '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3', // v9, deployed 2026-10-28
-  [ARC_TESTNET_ID]: '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3', // v9: Slot implementation locked (audit M-1)
+  [ARC_MAINNET_ID]: '0x674c5371813bdF8264831FB9B055a0006645F14a', // v10: clone immutable args, no initializer
+  [ARC_TESTNET_ID]: '0x674c5371813bdF8264831FB9B055a0006645F14a', // v10
 };
 
 /** Earlier SlotFactory versions still holding live slots (newest first). Their
  *  slots keep forwarding to the payee; the pay page accepts them with a note. */
 export const LEGACY_FACTORY_ADDRESSES: Record<SupportedChainId, readonly `0x${string}`[]> = {
-  [ARC_MAINNET_ID]: [],
+  [ARC_MAINNET_ID]: [
+    '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3', // v9, deployed 2026-10-28
+  ],
   [ARC_TESTNET_ID]: [
+    '0x849eE5AEd72d1Ba5ADa092e0d68C4B2D161BE9c3', // v9: Slot implementation locked (audit M-1)
     '0x4baEfAb2E5fc17b7Ff69E6263d04d1D38319EB49', // v8
     '0xFe3356346e2978a4BeA738e37144Ad52F4C8b01A', // v7
     '0xCEc73Fb0a1B24C2Bd44126c7E9CAD93126A41151', // v6

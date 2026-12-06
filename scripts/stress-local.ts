@@ -77,7 +77,7 @@ await Promise.all(merchants.map(async (m, i) => {
     const payRef: Hex = `0x${(BigInt(i) * 10n + BigInt(k)).toString(16).padStart(64, "0")}`
     const feeTo: Hex = feeBps ? platform.address : '0x0000000000000000000000000000000000000000'
     const args = [m.address, payRef, feeBps, feeTo, 50_000n, 0n, `Stress #${i}.${k}`, 0n] as const
-    const slot = await pub.readContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'predict', args: [m.address, m.address, payRef] })
+    const slot = await pub.readContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'predictRequest', args: [m.address, m.address, payRef, feeBps, feeTo, 50_000n, 0n, `Stress #${i}.${k}`, 0n] })
     const r = await timed(p1, () => W(m).writeContract({ address: FACTORY, abi: SLOT_FACTORY_ABI, functionName: 'createRequest', args }))
     if (r) requests.push({ slot, merchant: m.address, feeBps })
   }
