@@ -166,12 +166,12 @@ export default function App() {
             {visible.length === 0 ? (
               <Card>
                 <p className="font-semibold text-ink mb-1">No payment links yet.</p>
-                <p className="text-sm text-ink/80 mb-6">Make your first one.</p>
+                <p className="text-sm text-ink/80 mb-6">Each link has its own Arc address. Even two invoices for the same amount stay separate.</p>
                 <ol className="grid gap-3 sm:grid-cols-3 text-left">
                   {[
-                    [Link2,           'Create a link',   "Set an amount and what it's for."],
-                    [Send,            'Customer pays',   'They open the link and pay from any wallet.'],
-                    [ArrowDownToLine, 'Collect',         'Move the USDC to your wallet in one tap.'],
+                    [Link2,           'Create a link',   'Set an amount and a public reference. Keep client details private.'],
+                    [Send,            'Customer pays',   'They pay on Arc or bridge USDC from a supported wallet network.'],
+                    [ArrowDownToLine, 'Collect',         'Move available funds to the payout address. Check what’s still due.'],
                   ].map(([Icon, title, text], i) => {
                     const I = Icon as typeof Link2
                     return (

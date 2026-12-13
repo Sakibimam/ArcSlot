@@ -46,7 +46,7 @@ try {
   step('request defaults to the vault')
   await m.getByText(/your quantum-safe vault/i).first().waitFor()
   await m.getByLabel(/^amount \(usdc\)$/i).first().fill('0.15')
-  await m.getByLabel(/what is it for/i).fill(LABEL)
+  await m.getByLabel(/public reference/i).fill(LABEL)
   await m.getByRole('button', { name: /create payment link/i }).click()
   await m.getByText(/payment link ready/i).waitFor({ timeout: 60_000 })
   const link = (await m.getByTestId('pay-link').textContent()).trim()

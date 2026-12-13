@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAccount, useSwitchChain } from 'wagmi'
 import { ConnectWallet } from './OpenInWallet'
 import type { EIP1193Provider } from 'viem'
@@ -46,6 +46,12 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
   const [error, setError] = useState<string | null>(null)
   const burned = useRef(false)
   const quotedAt = useRef(0)
+  const staleAmount = status === 'quoted' && quote?.summary.receives !== amount
+  const currentAmount = useRef(amount)
+  useEffect(() => {
+    currentAmount.current = amount
+    return () => { currentAmount.current = undefined }
+  }, [amount])
 
   const provider = async () =>
     (await (connector as { getProvider: () => Promise<unknown> }).getProvider()) as EIP1193Provider
@@ -93,7 +99,7 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
   }
 
   async function pay() {
-    if (!amount || !quote) return
+    if (!amount || !quote || staleAmount) return
     setError(null); setStatus('sending')
     let q = quote
     try {
@@ -104,8 +110,14 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
         q = fresh
         setQuote(fresh)
       }
+      const walletProvider = await provider()
+      if (currentAmount.current !== amount) {
+        setStatus('quoted')
+        setStep(null)
+        return
+      }
       settle(await sendCrossChainPayment({
-        provider: await provider(), source: source.key, slot, amount, arcChainId, quote: q.quote,
+        provider: walletProvider, source: source.key, slot, amount, arcChainId, quote: q.quote,
         onStep: (s) => {
           setStep(STEP_TEXT[s])
           if (s === 'burn') { burned.current = true; setStatus('sent') }
@@ -132,7 +144,7 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
         <CircleCheck className="size-8 mx-auto text-paid" />
         <p className="font-semibold text-ink">Payment on its way</p>
         <p className="text-sm text-ink/80">
-          It lands on Arc in about 20 seconds. This page updates when it arrives.
+          This page updates when the USDC reaches the invoice on Arc. Don’t send it again while you wait.
         </p>
       </div>
     )
@@ -141,7 +153,8 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
   if (!wallet) {
     return (
       <div className="text-center space-y-3">
-        <p className="text-sm text-ink/80">Connect a wallet that holds USDC on another chain.</p>
+        <p className="text-sm text-ink/80">Connect a wallet holding USDC on {sources.map(s => s.name).join(', ')}.</p>
+        <p className="text-xs text-ink/80">Circle CCTP delivers to Arc. Review the fee before paying.</p>
         <ConnectWallet />
       </div>
     )
@@ -166,7 +179,8 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
         <p className="text-xs text-ink/80">Enter an amount under "Pay with wallet" first.</p>
       )}
 
-      {quote && (status === 'quoted' || status === 'sending' || status === 'stopped') && (
+      {staleAmount && <p role="alert">The balance due changed. Review a new quote before paying.</p>}
+      {quote && !staleAmount && (status === 'quoted' || status === 'sending' || status === 'stopped') && (
         <dl
           className="rounded-[12px] p-3 text-sm space-y-1.5"
           style={{ background: 'var(--paper)', border: '1px solid rgba(11,42,33,0.10)' }}
@@ -180,7 +194,7 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
             <dd data-testid="xc-fee" className="font-mono">{formatUsdc6(quote.summary.fee)} USDC</dd>
           </div>
           <p className="pt-1 font-medium text-paid">
-            Merchant receives exactly {formatUsdc6(quote.summary.receives)} USDC
+            Invoice receives exactly {formatUsdc6(quote.summary.receives)} USDC
           </p>
           {amount !== undefined && amount > 0n && (() => {
             const c = checkQuote(quote.summary, amount)
@@ -193,7 +207,7 @@ export function CrossChainPay({ arcChainId, slot, amount }: CrossChainPayProps) 
         </dl>
       )}
 
-      {status === 'idle' || status === 'quoting' ? (
+      {status === 'idle' || status === 'quoting' || staleAmount ? (
         <Button className="w-full" disabled={!amount} loading={status === 'quoting'} onClick={() => void review()}>
           {status === 'quoting' ? 'Getting a quote…' : 'Review payment'}
         </Button>

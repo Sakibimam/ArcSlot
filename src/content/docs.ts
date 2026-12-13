@@ -50,13 +50,13 @@ export const DOCS: DocSection[] = [
     id: 'overview',
     title: 'What is ArcSlot',
     group: 'Get started',
-    summary: 'Payment links for USDC on Arc. You keep the payment, minus about two cents.',
+    summary: 'Match USDC payments to invoices on Arc without relying on payment memos.',
     blocks: [
-      { type: 'p', text: 'ArcSlot turns a USDC invoice into a link. Each link points at its own deposit address, a small contract called a Slot, that can only ever pay you. Your customer pays from any wallet or exchange, or from another chain, and you collect the full amount minus a network fee of a cent or two.' },
+      { type: 'p', text: 'Each invoice gets a dedicated Arc address, a small contract called a Slot. If two invoices are both for 500 USDC, the address that receives the payment identifies the invoice. It does not prove who sent the money.' },
       { type: 'list', items: [
         '**Non-custodial.** Funds sit in a contract that pays a fixed address. Nobody, including us, can redirect them.',
         '**No account, no backend.** The app is a static site. Everything it shows is read from the chain.',
-        '**Any wallet.** Payers can pay with a connected wallet, send manually to the address or QR, or pay from Base, Ethereum, Arbitrum, OP Mainnet, Polygon or Avalanche through Circle CCTP.',
+        '**Wallet payments.** Send USDC directly on Arc, or bridge from a supported wallet using [Circle CCTP](#/docs/cross-chain).',
         '**Tamper-proof links.** The amount and description are stored on-chain, so nobody can edit them in a link.',
       ] },
       { type: 'note', tone: 'info', text: `ArcSlot ${DOCS_VERSION} is live on Arc mainnet and Arc testnet. The contracts are tested and reviewed but have no third-party audit yet, so use small amounts on mainnet. Free test USDC: [Circle faucet](${TESTNET_FAUCET_URL}).` },
@@ -71,9 +71,9 @@ export const DOCS: DocSection[] = [
     blocks: [
       { type: 'steps', items: [
         { title: 'Connect a wallet', text: 'Open the [app](#/app), pick Testnet or Mainnet at the top, and connect any EVM wallet. Payouts go to this wallet unless you choose a different address or a quantum-safe vault.' },
-        { title: 'Create a request', text: 'Enter the amount in USDC and what it is for (up to 80 bytes). Optionally let it expire after 1, 7 or 30 days. One transaction deploys the Slot and stores the request on-chain.' },
-        { title: 'Share the link', text: 'Copy the link or show the QR code. The link carries only the Slot address, so it can be sent anywhere.' },
-        { title: 'Watch it arrive', text: 'The request card shows live progress, such as `0.40 of 1.00 USDC received`, and flips to paid the moment the money lands.' },
+        { title: 'Create a request', text: 'Enter the amount in USDC. Use **Random code** for a public reference (up to 80 bytes). Amount, addresses, reference and optional expiry are public on-chain. Never enter customer details.' },
+        { title: 'Share the link', text: 'Keep the address and customer mapping in your private books. Share the payment link or QR code with the payer.' },
+        { title: 'Watch it arrive', text: 'The request card shows live progress, such as `0.40 of 1.00 USDC received`. Check the balance due even if you already collected a partial payment.' },
         { title: 'Collect', text: 'Press **Collect** to move the USDC to your wallet in one transaction. If you don\'t, a collector may deliver it for you for a small capped reward. See [Fees and collectors](#/docs/fees).' },
       ] },
       { type: 'h3', text: 'Advanced options' },
@@ -94,11 +94,11 @@ export const DOCS: DocSection[] = [
       { type: 'p', text: 'The payment page reads the amount, description and payee from the contract, not from the link. It shows **Verified request** only when the payee (or the owner of the payee\'s vault) created the request; otherwise it warns.' },
       { type: 'table', head: ['Method', 'Needs', 'Best for'], rows: [
         ['**Pay with wallet**', 'A wallet on Arc with USDC', 'One click, about a second to confirm'],
-        ['**Send manually**', 'Any wallet or exchange that withdraws USDC on Arc', 'Paying from an exchange balance'],
+        ['**Send manually**', 'A wallet that can transfer USDC to a contract on Arc', 'Using an address or QR code without connecting a wallet'],
         ['**Another chain**', 'USDC plus gas on Base, Ethereum, Arbitrum, OP Mainnet, Polygon or Avalanche', 'Customers without funds on Arc. See [Pay from another chain](#/docs/cross-chain)'],
       ] },
-      { type: 'p', text: 'The page confirms live when the payment lands. Expired requests stop accepting payment on the page.' },
-      { type: 'note', tone: 'warn', text: 'Sending manually on the wrong network (for example Ethereum instead of Arc) does not lose the money: the merchant can recover it. See [Wrong-network recovery](#/docs/recovery).' },
+      { type: 'p', text: 'For a partially paid invoice, the page shows what is still due after earlier payments and collections. Check the remaining amount before confirming. Expired requests stop accepting payment on the page.' },
+      { type: 'note', tone: 'warn', text: 'Exchange withdrawals are unverified. Confirm support for withdrawing USDC on Arc to a contract address. Do not send directly on another network: [recovery](#/docs/recovery) is not guaranteed.' },
     ],
   },
 
@@ -110,7 +110,7 @@ export const DOCS: DocSection[] = [
     summary: 'A static web app, four contracts, and Circle CCTP. No servers in the payment path.',
     blocks: [
       { type: 'flow', label: 'Path of a payment', nodes: [
-        { title: 'Payer', sub: 'Any wallet, exchange, or another chain via CCTP' },
+        { title: 'Payer', sub: 'Direct on Arc or a supported wallet via CCTP' },
         { title: 'Slot', sub: 'One contract per request, holds the USDC' },
         { title: 'Collect', sub: 'Merchant or any collector calls sweep()' },
         { title: 'Merchant', sub: 'Wallet or quantum-safe vault' },
@@ -130,7 +130,7 @@ export const DOCS: DocSection[] = [
         '**No backend.** Links are hash routes (`#/pay/<chainId>/<slot>`), and all state lives on-chain. The site can be served from any static host and still works if we disappear.',
         '**One address per request.** A Slot address commits to its creator, merchant and payment reference, so payments never mix and every payment is attributable.',
         '**Permissionless delivery.** Anyone can collect a paid Slot. The payout destination is fixed at creation, so the only choice a collector has is whether to do it.',
-        '**Same address everywhere.** All contracts are deployed with CREATE2 using chain-agnostic init code, so a Slot\'s address exists on every chain. That is what makes [recovery](#/docs/recovery) possible.',
+        '**Deterministic addresses.** CREATE2 makes [recovery](#/docs/recovery) possible where the corresponding factory version is deployed.',
         '**USDC only.** Contracts use the 6-decimal ERC-20 interface exclusively and never read `msg.value`.',
       ] },
       { type: 'p', text: `Source: [${REPO.replace('https://', '')}](${REPO}).` },
@@ -146,7 +146,7 @@ export const DOCS: DocSection[] = [
         { title: 'Create', text: '`SlotFactory.createRequest` deploys a Slot clone at `predictRequest(creator, merchant, payRef, …)` and records the amount, label (≤ 80 bytes) and optional expiry, attributed to the creator.' },
         { title: 'Pay', text: 'USDC is transferred to the Slot address. Payments can arrive in parts; the app sums them against the requested amount.' },
         { title: 'Collect', text: 'Anyone calls `sweep()` once the balance reaches `minSweep` (0.1 USDC on Arc). The Slot checks Circle\'s blocklist, splits any platform fee, refunds the collector\'s gas plus a tip, and sends the rest to the merchant.' },
-        { title: 'Record', text: 'The Slot adds the amount to `totalCollected`, so the request still reads as paid after collection, on any device. Collections by non-merchants are counted on the public leaderboard.' },
+        { title: 'Record', text: 'The Slot adds the gross amount to `totalCollected`. The invoice is paid in full only when that total plus the remaining balance, excluding held fees, covers the requested amount.' },
       ] },
       { type: 'h3', text: 'Inside sweep()' },
       { type: 'code', lang: 'text', code: `gross  = USDC balance − held fees          (must be ≥ minSweep on Arc)
@@ -202,9 +202,9 @@ net    = gross − fee − reward              → merchant` },
     id: 'recovery',
     title: 'Wrong-network recovery',
     group: 'How it works',
-    summary: 'USDC sent to a Slot address on the wrong chain can be recovered.',
+    summary: 'Recovery depends on the network and request version.',
     blocks: [
-      { type: 'p', text: 'Because every contract has the same address on every chain, a Slot\'s address also exists on Ethereum, Base and the rest. If a payer sends USDC there by mistake, it is not lost.' },
+      { type: 'p', text: 'Recovery requires a matching factory deployment on the other network. A chain supported for CCTP payments may not support recovery for your request. Always send direct transfers on Arc.' },
       { type: 'steps', items: [
         { title: 'Detect', text: 'Each request card checks its address on the other supported chains and shows, for example, "0.05 USDC was sent on Ethereum Sepolia by mistake".' },
         { title: 'Recover', text: '**Recover to my wallet** deploys the Slot on that chain with `SlotFactory.recoverSlot` (and the vault, for vault payouts) and collects it to you.' },
@@ -253,9 +253,9 @@ net    = gross − fee − reward              → merchant` },
     id: 'contracts',
     title: 'Contracts and addresses',
     group: 'Reference',
-    summary: `Deployed addresses for ${DOCS_VERSION}. Identical on every chain.`,
+    summary: `Deployed addresses for ${DOCS_VERSION}. Check the network and version before use.`,
     blocks: [
-      { type: 'p', text: 'All contracts are deployed through the standard CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`, so they have the same address on every chain. `Slot` and `SlotFactory` are live on Arc mainnet, Arc testnet and Ethereum Sepolia; the vault contracts on the testnets only.' },
+      { type: 'p', text: 'Deployments use the standard CREATE2 deployer `0x4e59b44847b379578588920cA78FbF26c0B4956C`. `Slot` and `SlotFactory` are live on Arc mainnet and Arc testnet. The vault is testnet only. A predictable address does not mean the contract is deployed on another network.' },
       { type: 'table', head: ['Contract', 'Address'], rows: [
         ['`SlotFactory`', `[\`${FACTORY}\`](${EXPLORER}${FACTORY})`],
         ['`Slot` (implementation)', `[\`${SLOT_IMPL}\`](${EXPLORER}${SLOT_IMPL})`],

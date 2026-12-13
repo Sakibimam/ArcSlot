@@ -29,6 +29,16 @@ beforeEach(() => {
 })
 
 describe('CreateRequest', () => {
+  it('generates a public reference and previews exactly what goes on-chain', () => {
+    render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
+    const input = screen.getByLabelText(/public reference/i) as HTMLInputElement
+    expect(input).toHaveAccessibleDescription(/publicly on-chain.*private records/i)
+    fireEvent.click(screen.getByRole('button', { name: /random code/i }))
+    expect(input.value).toMatch(/^[0-9A-F]{8}$/)
+    expect(screen.getByTestId('preview-label')).toHaveTextContent(input.value)
+    expect(wagmiState.writeContract).not.toHaveBeenCalled()
+  })
+
   it('asks to connect a wallet first', () => {
     wagmiState.account = { address: undefined, chainId: undefined }
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
@@ -58,7 +68,7 @@ describe('CreateRequest', () => {
     expect(screen.getByText('Funds go to')).toBeInTheDocument()
     expect(screen.getByText('0x1111…1111')).toBeInTheDocument()
     fill(/amount/i, '1.5')
-    fill(/what is it for/i, 'Invoice #42')
+    fill(/public reference/i, 'Invoice #42')
     fireEvent.click(createBtn())
     const call = wagmiState.writeContract.mock.calls[0][0] as { functionName: string; address: string; args: unknown[] }
     expect(call.functionName).toBe('createRequest')
@@ -155,7 +165,7 @@ describe('CreateRequest', () => {
     const onCreated = vi.fn()
     const { rerender } = render(<CreateRequest chainId={5042002} onCreated={onCreated} />)
     fill(/amount/i, '1.5')
-    fill(/what is it for/i, 'Invoice #42')
+    fill(/public reference/i, 'Invoice #42')
     fireEvent.click(createBtn())
     wagmiState.write = { data: '0xabc', isPending: false, error: null }
     wagmiState.waitReceipt = {
@@ -262,7 +272,7 @@ describe('CreateRequest — on-chain request data', () => {
 describe('CreateRequest — description limit', () => {
   it('blocks descriptions over 80 bytes (emoji count as 4)', () => {
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
-    fill(/what is it for/i, '☕'.repeat(27) + '🍰'.repeat(1)) // 81 bytes, 28 characters
+    fill(/public reference/i, '☕'.repeat(27) + '🍰'.repeat(1)) // 81 bytes, 28 characters
     expect(screen.getByText(/too long/i)).toBeInTheDocument()
     expect(createBtn()).toBeDisabled()
   })
@@ -283,7 +293,7 @@ describe('CreateRequest — live receipt preview', () => {
 
   it('updates the preview label as the user types', () => {
     render(<CreateRequest chainId={5042002} onCreated={vi.fn()} />)
-    fill(/what is it for/i, 'Logo design')
+    fill(/public reference/i, 'Logo design')
     expect(screen.getByTestId('preview-label')).toHaveTextContent('Logo design')
   })
 

@@ -16,10 +16,10 @@ const SLOT = '0x00000000000000000000000000000000000000aa'
 const payRef = keccak256(toHex('order-1'))
 const request = { address: SLOT, chainId: 5042002, label: 'Invoice #42', amount: 1_000_000n }
 
-function reads({ balance, quarantined = false, minSweep = 100_000n, collected = 0n }: { balance: bigint; quarantined?: boolean; minSweep?: bigint; collected?: bigint }) {
+function reads({ balance, quarantined = false, minSweep = 100_000n, collected = 0n, heldFees = 0n }: { balance: bigint; quarantined?: boolean; minSweep?: bigint; collected?: bigint; heldFees?: bigint }) {
   wagmiState.readContracts = {
     isLoading: false, isError: false,
-    data: [{ result: quarantined }, { result: minSweep }, { result: balance }, { result: collected }],
+    data: [{ result: quarantined }, { result: minSweep }, { result: balance }, { result: collected }, { result: heldFees }],
   }
 }
 const collectBtn = () => screen.getByRole('button', { name: /collect/i })
@@ -116,6 +116,20 @@ describe('RequestCard', () => {
 })
 
 describe('RequestCard — collected on another device', () => {
+  it('tracks the outstanding amount across collection and a second transfer', () => {
+    reads({ balance: 0n, collected: 400_000n })
+    const card = <RequestCard request={request} onSwept={vi.fn()} />
+    const { rerender } = render(card)
+    expect(screen.getByText('0.60 USDC still due')).toBeInTheDocument()
+    noCollectBtn()
+    reads({ balance: 600_000n, collected: 400_000n, heldFees: 10_000n })
+    rerender(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.getByTestId('received')).toHaveTextContent('0.99 of 1.00 USDC received')
+    expect(screen.getByText('0.01 USDC still due')).toBeInTheDocument()
+    expect(screen.getByText('0.59 USDC in slot')).toBeInTheDocument()
+    expect(collectBtn()).toBeEnabled()
+  })
+
   it('shows collected from on-chain data without a local receipt', () => {
     reads({ balance: 0n, collected: 1_000_000n })
     render(<RequestCard request={request} onSwept={vi.fn()} />)

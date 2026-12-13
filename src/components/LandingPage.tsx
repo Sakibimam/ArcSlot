@@ -1,17 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from '@/components/ui/accordion'
-import { LogoMark } from '@/components/Logo'
 import { getFactoryAddress, ARC_MAINNET_ID } from '@/lib/chains'
-import { SkyHero, useMorphMode, HERO_RECEIPTS } from '@/components/SkyHero'
+import { sourceChainsFor } from '@/lib/crosschain'
+import { SkyHero, useMorphMode, HERO_RECEIPTS, DesignerRow, ConsultantRow, MatchHeading, matchIntro } from '@/components/SkyHero'
 
 export { HERO_RECEIPTS }
 
 // ── How it works ─────────────────────────────────────────────────────────────
 
 const STEPS = [
-  { n: '01', title: 'Make a link', body: "Amount, what it's for, and an optional expiry. It takes ten seconds.", tag: 'arc-slot.app/#/pay/…' },
-  { n: '02', title: 'Your customer pays', body: "They scan the QR code or open the link and pay from any wallet: on Arc, or from Ethereum, Base or Arbitrum through Circle's CCTP.", tag: 'Scan or click' },
-  { n: '03', title: 'The money is yours', body: 'It settles within seconds at an address only you can collect from. One click moves it to your wallet.', tag: '*PAID*' },
+  { n: '01', title: 'Create an invoice link', body: 'Set the amount and use a random public reference. Keep the customer name and invoice details in your books.', tag: 'K7M2' },
+  { n: '02', title: 'Share the link', body: 'Your client sends USDC directly on Arc or pays from a supported wallet network through Circle CCTP.', tag: '0x36E5…c120' },
+  { n: '03', title: 'Check the balance', body: 'ArcSlot matches funds by address. Collect available USDC to your wallet and see what’s still due, even after a partial payment.', tag: '500 USDC' },
 ]
 
 // ── createRequest, as shown in "Let your software get paid" ──────────────────
@@ -24,7 +24,7 @@ export const CREATE_REQUEST_ARGS = [
   { param: 'feeRecipient', value: 'zeroAddress' },
   { param: 'maxReimbursement', value: "parseUnits('0.05', 6)" },
   { param: 'amount', value: "parseUnits('1000', 6)" },
-  { param: 'label', value: "'Logo design'" },
+  { param: 'label', value: "'K7M2'" },
   { param: 'expiresAt', value: '0n' },
 ] as const
 
@@ -32,11 +32,13 @@ export const CREATE_REQUEST_ARGS = [
 
 const FAQ = [
   { q: 'Do I need an account?', a: 'No. Just a wallet.' },
-  { q: 'Can customers pay from another chain?', a: "Yes. Circle's CCTP moves their USDC from Ethereum, Base, Arbitrum, OP Mainnet, Polygon or Avalanche, and Circle's Forwarding Service delivers exactly the requested amount into your request on Arc. They cover a small relayer fee on their side; you receive the full amount." },
-  { q: 'Do I get dollars in my bank?', a: 'Not directly. You receive USDC, and you can cash out with any exchange.' },
-  { q: 'What does it cost?', a: 'About 2 cents of network fees per payment. A collector pays the network fee to deliver your money and keeps a small tip from the payment, capped at 10%. You can always collect it yourself and pay only the network fee.' },
-  { q: 'Is it audited?', a: 'Two security audits in Arc Studio and an independent review, with every finding fixed. There is no third-party audit yet.' },
-  { q: 'What if a customer pays on the wrong network?', a: 'You can recover it from your dashboard.' },
+  { q: 'Can customers pay from another chain?', a: `Yes. Choose “Another chain” in the payment link. Supported wallet networks: ${sourceChainsFor(ARC_MAINNET_ID).map(c => c.name).join(', ')}. Circle App Kit uses CCTP and the Forwarding Service to deliver USDC to the invoice on Arc. The payer covers bridge fees.` },
+  { q: 'Can customers withdraw from an exchange?', a: 'We haven’t verified exchange withdrawals. The exchange must support USDC withdrawals on Arc to smart contracts. If unsure, use a supported wallet instead.' },
+  { q: 'Does an address prove who paid?', a: 'No. It identifies the invoice, not the sender. Anyone can fund the address. Keep the link between each reference and your customer in your private records.' },
+  { q: 'Do I get dollars in my bank?', a: 'No. You collect USDC to your payout address on Arc.' },
+  { q: 'What does it cost?', a: 'ArcSlot charges no fee. Network costs vary. A third-party collector can earn a capped reward from the payment. Collecting to your own wallet yourself avoids that reward. Check for optional platform fees and bridge fees before paying.' },
+  { q: 'Is it audited?', a: 'The contracts have not had a third-party audit. Use small amounts on mainnet or try Arc testnet first.' },
+  { q: 'What if a customer pays on the wrong network?', a: 'Check the dashboard for recovery options. Recovery depends on the request version and network and is not guaranteed.' },
 ]
 
 function useNetworkStatus(): string {
@@ -139,7 +141,7 @@ function Ledger() {
     <div ref={ref}>
       <LedgerRow label="Card payment" sublabel="2.36% average US credit interchange" amount="$23.60" barPct={100} drawn={drawn} delayMs={0} />
       <LedgerRow label="Stablecoin processor" sublabel="1.5% of every payment" amount="$15.00" barPct={64} drawn={drawn} delayMs={250} />
-      <LedgerRow label="ArcSlot" sublabel="Network fee only" amount="~$0.02" barPct={0.09} highlight drawn={drawn} delayMs={700} />
+      <LedgerRow label="ArcSlot" sublabel="Example Arc network cost" amount="~$0.02" barPct={0.09} highlight drawn={drawn} delayMs={700} />
     </div>
   )
 }
@@ -161,14 +163,14 @@ function PhotoCard({ src, alt, role, tall = false, children }: PhotoCardProps) {
   return (
     <div
       ref={ref}
-      className="relative overflow-hidden transition-all duration-300 motion-safe:hover:-translate-y-1"
+      className="relative mx-auto sm:mx-0 overflow-hidden transition-all duration-300 motion-safe:hover:-translate-y-1 [container-type:inline-size]"
       style={{
         width: tall ? 340 : 300,
         height,
         maxWidth: '100%',
         borderRadius: 22,
         background: '#4B5651',
-        flexShrink: 0,
+        flexShrink: 1,
       }}
     >
       <img
@@ -283,39 +285,34 @@ function Story({ id, labelId, title, lead, cta, visual, visualFirst = false, ton
 const panel = 'bg-surface rounded-[24px] shadow-[0_30px_60px_-30px_rgba(11,42,33,0.25)]'
 
 function SettledVisual() {
-  const [ref, inView] = useInView<HTMLDivElement>()
-  const times: [string, string, boolean][] = [['Sent', '11:28:04', false], ['Settled on Arc', '11:28:05', false], ['Collected', '11:28:09', true]]
+  const [received, setReceived] = useState(200)
+  const [collected, setCollected] = useState(0)
+  const due = 500 - received
   return (
-    <div ref={ref} className="relative overflow-hidden rounded-[24px] bg-[#CFC8BE] h-[420px] sm:h-[480px]">
-      <img
-        src="/images/card-designer.jpg"
-        alt=""
-        aria-hidden="true"
-        loading="lazy"
-        decoding="async"
-        className="absolute inset-0 h-full w-full object-cover"
-        style={{ objectPosition: '66% 40%' }}
-      />
-      <div className="absolute inset-x-4 bottom-4 sm:inset-x-8 sm:bottom-8 rounded-[20px] bg-surface px-5 py-5 sm:px-6 shadow-[0_30px_60px_-24px_rgba(11,42,33,0.35)]">
-        <div className="flex items-baseline justify-between gap-3">
-          <span className="text-[17px] font-semibold text-ink">Packaging design</span>
-          <span className="dot text-[24px] sm:text-[26px] text-ink">+850.00</span>
-        </div>
-        <ol className="mt-4 grid grid-cols-3 gap-2">
-          {times.map(([k, v, last]) => (
-            <li key={k}>
-              <p className={['serial text-[10px]', last ? 'text-serial' : 'text-ink/80'].join(' ')}>{k}</p>
-              <p className="mt-1 text-[14px] sm:text-[15px] font-semibold text-ink tabular">{v}</p>
-            </li>
-          ))}
-        </ol>
-        <div className="mt-4 h-1 rounded-full bg-ink/10 overflow-hidden">
-          <div
-            className="h-full rounded-full bg-paid motion-safe:transition-[width] motion-safe:duration-1000 motion-safe:ease-out"
-            style={{ width: inView ? '100%' : '0%' }}
-          />
-        </div>
+    <div className="rounded-[24px] bg-[#dcebf3] p-4 sm:p-8">
+      <div className="mb-5 flex items-center justify-between">
+        <span className="serial text-[11px]">Try an example</span>
+        <button type="button" className="text-sm underline underline-offset-4" onClick={() => { setReceived(200); setCollected(0) }}>Reset</button>
       </div>
+      <div className={`${panel} p-5 sm:p-7`} aria-live="polite">
+        <div className="flex items-center justify-between gap-2">
+          <p className="font-semibold text-lg">Invoice K7M2</p>
+          <span className="serial text-[12px] text-serial">{due ? 'Partial' : 'Paid'}</span>
+        </div>
+        <p className="font-mono text-sm text-ink/75">0x36E5…c120</p>
+        <p className="mt-6"><span className="dot text-4xl">{received}</span> / 500 USDC received</p>
+        <div className="my-4 h-2 rounded-full bg-ink/10 overflow-hidden">
+          <div className="h-full bg-paid motion-safe:transition-[width]" style={{ width: `${received / 5}%` }} />
+        </div>
+        <p className="text-sm">{collected} USDC collected · <b>{due} USDC due</b></p>
+      </div>
+      <div className="mt-5 flex flex-wrap gap-2">
+        <button type="button" disabled={collected === received} onClick={() => setCollected(received)}
+          className="rounded-full border border-ink/40 px-4 py-3 text-sm font-semibold disabled:opacity-50">Simulate collection</button>
+        <button type="button" disabled={!due} onClick={() => setReceived(500)}
+          className="rounded-full bg-ink text-white px-4 py-3 text-sm font-semibold disabled:opacity-50">Add 300 USDC</button>
+      </div>
+      <p className="mt-4 text-xs text-ink/80">Example only. No funds move. Fees excluded.</p>
     </div>
   )
 }
@@ -340,12 +337,12 @@ function MiddleVisual() {
   const arrow = 'self-center text-[26px] text-paper/85 rotate-90 sm:rotate-0'
   return (
     <ol aria-label="Where a payment goes" className="flex flex-col sm:flex-row items-stretch sm:items-center justify-center gap-3 sm:gap-4">
-      <li className={side}><p className="serial text-[10px] text-paper/80">Your client</p><p className="mt-2 text-[18px] font-semibold">Any wallet</p></li>
+      <li className={side}><p className="serial text-[10px] text-paper/80">Your client</p><p className="mt-2 text-[18px] font-semibold">USDC</p></li>
       <li aria-hidden="true" className={arrow}>→</li>
       <li className="rounded-[20px] bg-paper text-ink px-5 py-5 text-center whitespace-nowrap">
         <p className="serial text-[10px] text-serial">This invoice</p>
         <p className="mt-2 font-mono text-[17px] font-semibold">0x4C21…9a0E</p>
-        <p className="mt-1 text-[13px] text-ink/80">pays only you</p>
+        <p className="mt-1 text-[13px] text-ink/80">fixed payout</p>
       </li>
       <li aria-hidden="true" className={arrow}>→</li>
       <li className={side}><p className="serial text-[10px] text-paper/80">You</p><p className="mt-2 text-[18px] font-semibold">Your wallet</p></li>
@@ -356,12 +353,12 @@ function MiddleVisual() {
 function RecoveryVisual() {
   const rows: [string, string, string][] = [
     ['Arc', 'expected', 'ok'],
-    ['Ethereum', '50.00 sent by mistake', 'stray'],
-    ['Base', 'same address', 'same'],
+    ['Ethereum', 'wrong network', 'stray'],
+    ['Base', 'use Another chain', 'same'],
   ]
   return (
     <div className={`${panel} p-6 sm:p-9 flex flex-col gap-3`}>
-      <p className="serial text-[12px] text-ink/80">One address, every chain</p>
+      <p className="serial text-[12px] text-ink/80">Direct transfers · Arc only</p>
       {rows.map(([chain, status, kind]) => (
         <div
           key={chain}
@@ -375,7 +372,7 @@ function RecoveryVisual() {
           <span className={['text-[14px] font-semibold', kind === 'ok' ? 'text-paid' : kind === 'stray' ? 'text-serial' : 'text-ink/80 font-normal'].join(' ')}>{status}</span>
         </div>
       ))}
-      <span aria-hidden="true" className="mt-2 self-start rounded-full bg-ink px-5 py-3 text-[15px] font-semibold text-paper">Recover to my wallet</span>
+      <p className="text-sm text-ink/80">From Ethereum or Base, use the link to bridge. Don’t send directly to the address on those networks.</p>
     </div>
   )
 }
@@ -441,16 +438,16 @@ function ValueProps() {
       <Story
         tone="white"
         labelId="vp-paid"
-        title={<>Paid <span className={TWIST}>means</span> paid.</>}
-        lead={'No payout schedule, no 2–7 business days. On Arc a payment settles in about a second, at an address only you can collect from.'}
+        title={<>Paid or <span className={TWIST}>collected?</span></>}
+        lead="Paid means the full invoice amount arrived. Collected means funds moved to the payout address. A partial payment can be collected while the invoice still has a balance due."
         cta={{ text: 'See how it works', href: '#/docs/lifecycle' }}
         visual={<SettledVisual />}
       />
       <Story
         id="fees"
         labelId="vp-fees"
-        title={<>Keep <span className={TWIST}>the 1.5%</span>.</>}
-        lead="On a $1,000 invoice, cards take $23.60 and processors take $15. You pay about two cents."
+        title={<>Compare the <span className={TWIST}>fees.</span></>}
+        lead="ArcSlot charges no percentage. Here’s a direct Arc payment compared with two example rates. Network costs vary. Bridging, collector rewards and optional platform fees are separate."
         cta={{ text: 'Do the maths', href: '#/docs/fees' }}
         visual={<FeesVisual />}
         visualFirst
@@ -459,14 +456,14 @@ function ValueProps() {
         tone="ink"
         labelId="vp-middle"
         title={<>Nobody <span className={TWIST}>in the middle</span>.</>}
-        lead="Every invoice gets its own address that only pays you. Even if we disappeared tomorrow, your links would keep working."
+        lead="Each invoice has a fixed payout address. Anyone can trigger collection, but nobody can redirect the payout. ArcSlot never holds your private keys."
         cta={{ text: 'Read the code', href: 'https://github.com/Sakibimam/ArcSlot' }}
         visual={<MiddleVisual />}
       />
       <Story
         labelId="vp-recovery"
-        title={<>Wrong network? <span className={TWIST}>Still yours</span>.</>}
-        lead="Your invoice has the same address on every chain, so a payment sent to the wrong one can be recovered."
+        title={<>Check the <span className={TWIST}>network.</span></>}
+        lead="Send directly only on Arc. On another network, use the bridge in the payment link. Recovery after a mistaken transfer depends on the network and request version."
         cta={{ text: 'Learn about recovery', href: '#/docs/recovery' }}
         visual={<RecoveryVisual />}
         visualFirst
@@ -475,7 +472,7 @@ function ValueProps() {
         tone="white"
         labelId="vp-vault"
         title={<>Locked with <span className={TWIST}>tomorrow&apos;s maths</span>.</>}
-        lead="An optional vault that only opens with a post-quantum signature, checked on-chain by Arc. A stolen wallet key alone can't touch it."
+        lead="On Arc testnet, try a vault that requires a post-quantum signature for withdrawals. It’s not available on mainnet."
         cta={{ text: 'Set up a vault', href: '#/app' }}
         visual={<VaultVisual />}
       />
@@ -483,7 +480,7 @@ function ValueProps() {
         id="agents"
         labelId="vp-software"
         title={<>Let your software <span className={TWIST}>get paid</span>.</>}
-        lead="Any app or AI agent can create and pay invoices with one contract call. No API key, no sign-up."
+        lead="Create an invoice address with one contract call. Store it alongside your internal invoice ID and track incoming USDC without putting customer details on-chain."
         cta={{ text: 'View the code', href: '#/docs/api' }}
         visual={<CodeVisual />}
         visualFirst
@@ -499,14 +496,14 @@ function FreePlan() {
         <h2 id="vp-plan" className="heading-tight leading-[1]" style={{ fontSize: 'clamp(40px,5vw,64px)' }}>
           One plan. <span className={TWIST}>Free</span>.
         </h2>
-        <p className="mt-5 text-[18px] sm:text-[21px] text-ink/80">You pay the network, never us.</p>
+        <p className="mt-5 text-[18px] sm:text-[21px] text-ink/80">No ArcSlot subscription or transaction fee.</p>
         <div className="mt-10 w-full max-w-[460px] rounded-[28px] border border-ink/10 bg-paper p-7 sm:p-10 text-left">
           <p className="flex items-baseline gap-2.5">
             <span className="heading-tight text-[64px] leading-none">$0</span>
-            <span className="text-[18px] text-ink/80">/ month, forever</span>
+            <span className="text-[18px] text-ink/80">/ month</span>
           </p>
           <ul className="mt-6 space-y-3 text-[17px] text-ink">
-            {['Unlimited payment links', "Paid from Arc or another chain via Circle's CCTP", 'No ArcSlot fee, ever', '~$0.02 network fee per payment'].map((t) => (
+            {['One address per invoice', 'Direct Arc or supported CCTP payments', 'No ArcSlot fee', 'Network and other fees may apply'].map((t) => (
               <li key={t} className="flex gap-3"><span aria-hidden="true" className="text-paid">✓</span>{t}</li>
             ))}
           </ul>
@@ -555,9 +552,9 @@ export function LandingPage() {
               className="grid grid-cols-3 divide-x divide-ink/15 border-b border-ink/15"
             >
               {([
-                ['Fee per payment', '~$0.02'],
-                ['Settles', 'under a second'],
-                ['Who holds it', 'No custody'],
+                ['Settlement', 'USDC on Arc'],
+                ['Matching', 'By address'],
+                ['ArcSlot fee', '$0'],
               ] as const).map(([k, v]) => (
                 <li key={k} className="py-6 px-4 sm:px-8 first:pl-0 last:pr-0">
                   <p className="serial text-[10px] sm:text-[11px] text-ink/75">{k}</p>
@@ -568,7 +565,6 @@ export function LandingPage() {
           </div>
         </section>
 
-        {/* ── Get paid by anyone, anywhere ─────────────────────────────────── */}
         {/* In morph mode this row is part of the pinned hero stage instead. */}
         {!morph && (
         <section className="py-20 sm:py-24 px-4 sm:px-8 bg-white">
@@ -579,12 +575,10 @@ export function LandingPage() {
                 className="heading-tight mx-auto"
                 style={{ fontSize: 'clamp(36px,5vw,64px)', lineHeight: 1, maxWidth: '16ch' }}
               >
-                Get paid by anyone,{' '}
-                <span className="font-serif italic" style={{ fontWeight: 400 }}>anywhere.</span>
+                <MatchHeading />
               </h2>
               <p className="mt-5 text-[17px] sm:text-[20px] leading-[1.45] text-ink/80 mx-auto max-w-[52ch]">
-                Every invoice gets its own address that can only pay you. Clients pay from Arc,
-                Ethereum, Base or Arbitrum. You keep all of it, minus about two cents.
+                {matchIntro}
               </p>
               <a
                 href="#/app"
@@ -598,20 +592,12 @@ export function LandingPage() {
             <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-center gap-5 sm:gap-6">
 
               <PhotoCard src="/images/card-designer.jpg" alt="" role="DESIGNER">
-                <div className="absolute left-3 right-3 bottom-3 bg-white rounded-[14px] px-3.5 py-3 flex items-center gap-3 shadow-[0_12px_30px_-14px_rgba(0,0,0,0.5)]">
-                  <span className="shrink-0 w-8 h-8 rounded-full bg-ink flex items-center justify-center"><LogoMark className="size-4 text-white" /></span>
-                  <div className="grow min-w-0"><p className="text-[14px] font-semibold text-ink leading-tight">Packaging design</p><p className="text-[11px] text-ink/80 mt-0.5">From Ethereum · today, 09:02</p></div>
-                  <div className="text-right shrink-0"><p className="dot text-[16px] text-ink">+850.00</p><p className="dot text-[10px] tracking-[0.2em] text-serial mt-0.5">*PAID*</p></div>
-                </div>
+                <DesignerRow />
               </PhotoCard>
 
 
               <PhotoCard src="/images/card-consultant.jpg" alt="" role="CONSULTANT">
-                <div className="absolute left-3 right-3 bottom-3 bg-white rounded-[14px] px-3.5 py-3 flex items-center gap-3 shadow-[0_12px_30px_-14px_rgba(0,0,0,0.5)]">
-                  <span className="shrink-0 w-8 h-8 rounded-full bg-ink flex items-center justify-center"><LogoMark className="size-4 text-white" /></span>
-                  <div className="grow min-w-0"><p className="text-[14px] font-semibold text-ink leading-tight">Strategy session</p><p className="text-[11px] text-ink/80 mt-0.5">Waiting · link sent 10:40</p></div>
-                  <div className="text-right shrink-0"><p className="dot text-[16px] text-ink">300.00</p><p className="serial text-[10px] mt-0.5" style={{ color: '#8A5300' }}>PENDING</p></div>
-                </div>
+                <ConsultantRow />
               </PhotoCard>
 
             </div>
@@ -637,7 +623,7 @@ export function LandingPage() {
                 >
                   <div className="flex items-baseline justify-between">
                     <span className="serial text-[12px] text-serial">No. {s.n}</span>
-                    <span className={s.tag === '*PAID*' ? 'dot text-[15px] tracking-[0.2em] text-serial' : 'font-mono text-[12px] text-ink/80'}>{s.tag}</span>
+                    <span className="font-mono text-[12px] text-ink/80">{s.tag}</span>
                   </div>
                   <h3 className="heading-tight text-[22px] leading-tight">{s.title}</h3>
                   <p className="text-[15px] text-ink/80 leading-relaxed">{s.body}</p>

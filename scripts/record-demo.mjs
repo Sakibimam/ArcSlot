@@ -88,7 +88,7 @@ try {
   await connectWallet(m); mark('merchant', tm, 'connected')
   await wait(600)
   await typeInto(m, m.getByLabel(/amount/i).first(), AMOUNT)
-  await typeInto(m, m.getByLabel(/what is it for/i), LABEL); mark('merchant', tm, 'filled')
+  await typeInto(m, m.getByLabel(/public reference/i), LABEL); mark('merchant', tm, 'filled')
   await wait(800)
   await glideClick(m, m.getByRole('button', { name: /create payment link/i })); mark('merchant', tm, 'createClicked')
   await m.getByText(/payment link ready/i).waitFor({ timeout: 60_000 }); mark('merchant', tm, 'linkReady')

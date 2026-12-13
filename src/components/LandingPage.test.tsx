@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 
 // LandingPage uses no wagmi hooks so no mock needed
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn() } }))
@@ -11,7 +11,7 @@ describe('LandingPage', () => {
   it('renders the hero H1', () => {
     render(<LandingPage />)
     expect(
-      screen.getByRole('heading', { level: 1, name: /cents, not percent/i }),
+      screen.getByRole('heading', { level: 1, name: /one address per invoice/i }),
     ).toBeInTheDocument()
   })
 
@@ -24,41 +24,46 @@ describe('LandingPage', () => {
     }
   })
 
-  it('the hero frame shows the first payment: item (no person names), serial and PAID', () => {
+  it('the hero frame shows the destination address, serial and PAID', () => {
     render(<LandingPage />)
-    expect(screen.getByText('Brand strategy')).toBeInTheDocument()
+    expect(screen.getByText('0x5A12…9a0E')).toBeInTheDocument()
     expect(screen.getByText('No. AS 0042')).toBeInTheDocument()
     expect(screen.getByText('*PAID*', { selector: '[data-part="hero-frame"] *' })).toBeInTheDocument()
     expect(screen.queryByText(/rachel mayer|priya/i)).not.toBeInTheDocument()
   })
 
-  it('the headline has "Cents," lead and an italic serif turn with "percent" struck out', () => {
+  it('pairs the address with an invoice in the headline', () => {
     render(<LandingPage />)
     const h1 = screen.getByRole('heading', { level: 1 })
-    expect(h1.querySelector('[data-part="headline-lead"]')).toHaveTextContent(/^Cents,$/)
+    expect(h1.querySelector('[data-part="headline-lead"]')).toHaveTextContent(/^One address$/)
     const turn = h1.querySelector('[data-part="headline-turn"]')!
     expect(turn).toHaveClass('font-serif', 'italic')
-    expect(turn.querySelector('s')).toHaveTextContent('percent')
+    expect(turn).toHaveTextContent('per invoice.')
   })
 
-  it('shows the hero subline once: "One link. Any wallet. USDC in seconds."', () => {
+  it('explains matching without a memo and shows the two invoices', () => {
     render(<LandingPage />)
-    expect(screen.getByText('One link. Any wallet. USDC in seconds.')).toBeInTheDocument()
+    expect(screen.getByText(/match USDC payments.*memo/i)).toBeInTheDocument()
+    expect(screen.getByText('Invoice R4Q9').closest('div')?.parentElement).toHaveTextContent('PENDING')
+    expect(screen.getByText('Invoice K7M2', { selector: 'p.truncate' }).closest('div')?.parentElement).toHaveTextContent('*PAID*')
   })
 
   it('backs the hero with three plain facts', () => {
     render(<LandingPage />)
     const facts = screen.getByRole('list', { name: /at a glance/i })
     expect(facts.querySelectorAll('li')).toHaveLength(3)
-    expect(facts).toHaveTextContent(/~\$0\.02/)
-    expect(facts).toHaveTextContent(/under a second/i)
-    expect(facts).toHaveTextContent(/no custody/i)
+    expect(facts).toHaveTextContent(/USDC on Arc/)
+    expect(facts).toHaveTextContent(/by address/i)
+    expect(facts).toHaveTextContent(/ArcSlot fee\$0/i)
   })
 
   it('credits Circle CCTP for paying from other chains (how it works + FAQ)', () => {
     render(<LandingPage />)
-    expect(screen.getByText(/from Ethereum, Base or Arbitrum through Circle.s CCTP/i)).toBeInTheDocument()
-    expect(screen.getByText(/can customers pay from another chain\?/i)).toBeInTheDocument()
+    expect(screen.getByText(/supported wallet network through Circle CCTP/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByText(/can customers pay from another chain\?/i))
+    expect(screen.getByText(/Base, Ethereum, Arbitrum, OP Mainnet, Polygon, Avalanche/)).toBeInTheDocument()
+    fireEvent.click(screen.getByText(/withdraw from an exchange/i))
+    expect(screen.getByText(/haven’t verified exchange withdrawals/i)).toBeInTheDocument()
   })
 
   it('shows the FAQ accordion', () => {
@@ -71,7 +76,7 @@ describe('LandingPage', () => {
     expect(screen.queryByText(/your next invoice could cost two cents/i)).not.toBeInTheDocument()
     const plan = screen.getByRole('region', { name: /one plan\. free\./i })
     expect(plan).toHaveTextContent('$0')
-    expect(plan).toHaveTextContent(/no ArcSlot fee, ever/i)
+    expect(plan).toHaveTextContent(/no ArcSlot fee/i)
     expect(plan).not.toHaveTextContent(/no platform fee/i) // creators can still add their own fee
     expect(within(plan).getByRole('link', { name: /create a payment link/i })).toHaveAttribute('href', '#/app')
   })
@@ -79,10 +84,10 @@ describe('LandingPage', () => {
 
 describe('value propositions', () => {
   const PROPS: [RegExp, RegExp, string][] = [
-    [/^paid means paid\.$/i, /see how it works/i, '#/docs/lifecycle'],
-    [/^keep the 1\.5%\.$/i, /do the maths/i, '#/docs/fees'],
+    [/^paid or collected\?$/i, /see how it works/i, '#/docs/lifecycle'],
+    [/^compare the fees\.$/i, /do the maths/i, '#/docs/fees'],
     [/^nobody in the middle\.$/i, /read the code/i, 'https://github.com/Sakibimam/ArcSlot'],
-    [/^wrong network\? still yours\.$/i, /learn about recovery/i, '#/docs/recovery'],
+    [/^check the network\.$/i, /learn about recovery/i, '#/docs/recovery'],
     [/^locked with tomorrow.s maths\.$/i, /set up a vault/i, '#/app'],
     [/^let your software get paid\.$/i, /view the code/i, '#/docs/api'],
   ]
@@ -107,17 +112,24 @@ describe('value propositions', () => {
     }
   })
 
-  it('"paid means paid" is honest: it settles in a second, and reaches your wallet when collected', () => {
+  it('the demo keeps the balance due after a partial collection and resets', () => {
     render(<LandingPage />)
-    const s = screen.getByRole('region', { name: /paid means paid/i })
-    expect(s).not.toHaveTextContent(/in your wallet in seconds/i)
-    expect(s).toHaveTextContent(/settled on arc/i)
-    expect(s).toHaveTextContent(/collected/i)
+    const s = screen.getByRole('region', { name: /paid or collected/i })
+    const collect = within(s).getByRole('button', { name: /simulate collection/i })
+    fireEvent.click(collect)
+    expect(s).toHaveTextContent('200 USDC collected · 300 USDC due')
+    expect(collect).toBeDisabled()
+    fireEvent.click(within(s).getByRole('button', { name: /add 300/i }))
+    expect(s).toHaveTextContent('200 USDC collected · 0 USDC due')
+    fireEvent.click(collect)
+    expect(s).toHaveTextContent('500 USDC collected · 0 USDC due')
+    fireEvent.click(within(s).getByRole('button', { name: /reset/i }))
+    expect(s).toHaveTextContent('0 USDC collected · 300 USDC due')
   })
 
   it('the fee story keeps the sourced $1,000 comparison with the bars that draw in', () => {
     render(<LandingPage />)
-    const s = screen.getByRole('region', { name: /keep the 1\.5%/i })
+    const s = screen.getByRole('region', { name: /compare the fees/i })
     expect(s).toHaveTextContent('$23.60')
     expect(s).toHaveTextContent('$15.00')
     expect(s.querySelectorAll('[data-part="fee-bar"]')).toHaveLength(3)
