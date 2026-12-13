@@ -21,7 +21,7 @@ const ME = '0x1111111111111111111111111111111111111111'
 const USDC = '0x3600000000000000000000000000000000000000'
 
 type ChainRequest = { exists: boolean; creator: string; merchant: string; amount: bigint; createdAt: bigint; expiresAt: bigint; label: string }
-function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false, candidates = 6 } = {}) {
+function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, heldFees = 0n, minSweep = 100_000n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false, candidates = 6 } = {}) {
   // Layout: merchant, balance, totalCollected, then (isSlot, requestOf) per
   // factory candidate; the request lives under the first factory that claims it.
   const mine = (i: number) => (i === 0 ? isSlot : legacySlot && i === 1)
@@ -31,7 +31,7 @@ function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collect
   ])
   wagmiState.readContracts = {
     isLoading: false, isError,
-    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, ...pairs.flat()],
+    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, ...pairs.flat(), { result: heldFees }, { result: minSweep }],
   }
 }
 /** Make MERCHANT a genuine SlotVault clone on-chain. */
@@ -365,10 +365,24 @@ describe('PayPage — pay from another chain', () => {
     expect(options).toEqual(['Base Sepolia', 'Ethereum Sepolia', 'Arbitrum Sepolia'])
   })
 
+  it('requires a new quote if a payment arrives before approval', async () => {
+    const { rerender } = render(<PayPage {...props} />)
+    fireEvent.click(screen.getByRole('tab', { name: /another chain/i }))
+    fireEvent.click(screen.getByRole('button', { name: /review payment/i }))
+    await screen.findByTestId('xc-debit')
+    slotReads({ collected: 500_000n })
+    rerender(<PayPage {...props} />)
+    expect(screen.queryByTestId('xc-debit')).not.toBeInTheDocument()
+    expect(screen.getByText(/review a new quote/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /review payment/i }))
+    expect(await screen.findByText(/not the requested 1.00/i)).toBeInTheDocument()
+    expect(sendCrossChainPayment).not.toHaveBeenCalled()
+  })
+
   it('switches to the source chain and shows an exact quote', async () => {
     openTab()
     fireEvent.click(screen.getByRole('button', { name: /review payment/i }))
-    expect(await screen.findByText(/merchant receives exactly 1\.50 usdc/i)).toBeInTheDocument()
+    expect(await screen.findByText(/invoice receives exactly 1\.50 usdc/i)).toBeInTheDocument()
     expect(wagmiState.switchChainAsync).toHaveBeenCalledWith({ chainId: 84532 })
     expect(vi.mocked(quoteCrossChainPayment).mock.calls[0][0]).toMatchObject({ source: 'Base_Sepolia', slot: SLOT, amount: 1_500_000n, arcChainId: 5042002 })
     expect(screen.getByTestId('xc-debit')).toHaveTextContent('1.659019 USDC')
@@ -512,10 +526,57 @@ describe('PayPage — v8 hardening', () => {
     expect(screen.getByText(/earlier version/i)).toBeInTheDocument()
   })
 
-  it('manual payment explains native USDC works and mistakes are recoverable', () => {
-    render(<PayPage {...props} />)
+  it('manual mainnet payment warns about network and exchange restrictions', () => {
+    render(<PayPage {...props} chainId={5042} />)
     fireEvent.click(screen.getByRole('tab', { name: /send manually/i }))
     expect(screen.getByText(/native or token/i)).toBeInTheDocument()
-    expect(screen.queryByText(/can.t be recovered/i)).not.toBeInTheDocument()
+    expect(screen.getByText(/Recovery isn’t guaranteed.*Exchange withdrawals are unverified/i)).toBeInTheDocument()
+  })
+
+  it('accounts for earlier collections in the manual payment instructions', () => {
+    slotReads({ balance: 200_000n, collected: 500_000n })
+    render(<PayPage {...props} />)
+    expect(screen.getByRole('alert')).toHaveTextContent('0.70 USDC received. 0.80 USDC still due.')
+    fireEvent.click(screen.getByRole('tab', { name: /send manually/i }))
+    expect(screen.getByText('0.80 USDC')).toBeInTheDocument()
+  })
+
+  it('asks the wallet for only the outstanding amount after collection', () => {
+    wagmiState.account = { address: ME, chainId: 5042002 }
+    slotReads({ balance: 220_000n, collected: 500_000n, heldFees: 20_000n })
+    render(<PayPage {...props} />)
+    fireEvent.click(screen.getByRole('button', { name: /pay 0.80 USDC/i }))
+    expect(wagmiState.writeContract).toHaveBeenCalledWith(expect.objectContaining({ args: [SLOT, 800_000n] }))
+  })
+
+  it('does not offer a payment if the collected amount cannot be read', () => {
+    wagmiState.readContracts = {
+      isLoading: false, isError: false,
+      data: [{ result: MERCHANT }, { result: 200_000n }, { status: 'failure', result: undefined }, { result: true }],
+    }
+    render(<PayPage {...props} />)
+    expect(screen.getByText(/can.t reach arc right now/i)).toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('keeps the final payment exact and leaves any collection top-up to the payee', () => {
+    wagmiState.account = { address: ME, chainId: 5042002 }
+    const request = chainRequest({ amount: 1_000_000n })
+    slotReads({ request, collected: 950_000n })
+    const { rerender } = render(<PayPage {...props} />)
+    expect(screen.getByText(/0\.10 USDC collection minimum.*do not send extra/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /pay 0\.05 USDC/i }))
+    expect(wagmiState.writeContract).toHaveBeenCalledWith(expect.objectContaining({ args: [SLOT, 50_000n] }))
+    slotReads({ request, collected: 950_000n, balance: 50_000n })
+    rerender(<PayPage {...props} />)
+    expect(screen.getByText(/no extra payment is due/i)).toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('counts usable funds in the slot toward the minimum, not just the last installment', () => {
+    slotReads({ balance: 100_000n, collected: 1_350_000n, minSweep: 150_000n })
+    render(<PayPage {...props} />)
+    expect(screen.getByText('0.05 USDC still due.')).toBeInTheDocument()
+    expect(screen.queryByText(/do not send extra/i)).not.toBeInTheDocument()
   })
 })

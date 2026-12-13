@@ -21,7 +21,7 @@ import {
   SLOT_VAULT_IMPL, TESTNET_FAUCET_URL, USDC_ADDRESS,
   networkName, shortAddr,
 } from '@/lib/chains'
-import { formatUsdc6, isMinimalProxyTo, isRequestPaid, parseUsdc6, requestTrust, sanitizeLabel } from '@/lib/slot-logic'
+import { availableBalance, collectionShortfall, formatUsdc6, isMinimalProxyTo, isRequestPaid, parseUsdc6, requestTrust, sanitizeLabel } from '@/lib/slot-logic'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { Button, Card, CopyButton, Field, NetworkBadge, inputClass, inputStyle } from './ui'
 import { CrossChainPay } from './CrossChainPay'
@@ -95,6 +95,7 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   const [typed, setTyped] = useState('')
 
   const candidates = factoryCandidates(chainId)
+  const heldIndex = 3 + candidates.length * 2
   const contracts: (ContractFunctionParameters & { chainId: number })[] = [
     { address: addr, abi: SLOT_ABI, functionName: 'merchant', chainId },
     { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [addr], chainId },
@@ -103,17 +104,20 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
       { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'isSlot', args: [addr], chainId },
       { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'requestOf', args: [addr], chainId },
     ]),
+    { address: addr, abi: SLOT_ABI, functionName: 'heldFees', chainId },
+    { address: addr, abi: SLOT_ABI, functionName: 'minSweep', chainId },
   ]
   const { data, isError, isLoading, refetch } = useReadContracts({
     contracts,
     query: {
       refetchInterval: (query) => {
-        const d = query.state.data as { result?: unknown }[] | undefined
-        const [bal, col] = [d?.[1]?.result, d?.[2]?.result]
-        const req = d?.slice(3).find((r) => (r?.result as ChainRequest | undefined)?.exists)
+        const d = query.state.data as { status?: string; result?: unknown }[] | undefined
+        const bal = availableBalance(d?.[1]?.result, d?.[heldIndex]?.result)
+        const col = d?.[2]?.result
+        const req = d?.slice(3, heldIndex).find((r) => (r?.result as ChainRequest | undefined)?.exists)
           ?.result as ChainRequest | undefined
         const want = req?.exists ? (req.amount > 0n ? req.amount : undefined) : linkAmount
-        const paid =
+        const paid = !d?.some(r => r.status === 'failure') &&
           typeof bal === 'bigint' &&
           typeof col === 'bigint' &&
           want !== undefined &&
@@ -123,13 +127,13 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
     },
   })
   const merchant = data?.[0]?.result as string | undefined
-  const balRaw = data?.[1]?.result
-  const slotBalance = typeof balRaw === 'bigint' ? balRaw : undefined
+  const slotBalance = availableBalance(data?.[1]?.result, data?.[heldIndex]?.result)
+  const minSweep = data?.[heldIndex + 1]?.result
   const collectedRaw = data?.[2]?.result
   const collected = typeof collectedRaw === 'bigint' ? collectedRaw : 0n
   const resolved = factoryFromIsSlotReads(
     chainId,
-    (data ?? []).slice(3).filter((_, i) => i % 2 === 0),
+    (data ?? []).slice(3, heldIndex).filter((_, i) => i % 2 === 0),
   )
   const resolvedIdx = resolved ? candidates.findIndex((f) => f.factory === resolved.factory) : -1
   const chainReq = resolvedIdx >= 0
@@ -143,9 +147,13 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   // batch reports each call separately, so a single blocked call counts too:
   // only a factory that answered "not mine" makes a link invalid.
   const failed = (r: { status?: string } | undefined) => r?.status === 'failure'
-  const factoryUnknown = !isFactorySlot && !!data?.slice(3).filter((_, i) => i % 2 === 0).some(failed)
+  const factoryUnknown = !isFactorySlot && !!data?.slice(3, heldIndex).filter((_, i) => i % 2 === 0).some(failed)
   const merchantUnknown = isFactorySlot && failed(data?.[0])
-  const unreachable = (isError && data === undefined) || factoryUnknown || merchantUnknown
+  const invoiceUnknown = isFactorySlot && (
+    slotBalance === undefined || failed(data?.[4 + resolvedIdx * 2]) ||
+    (resolved.version === 'v10' && (typeof collectedRaw !== 'bigint' || failed(data?.[heldIndex]) || failed(data?.[heldIndex + 1])))
+  )
+  const unreachable = (isError && data === undefined) || factoryUnknown || merchantUnknown || invoiceUnknown
   const invalid = !unreachable && !isLoading && data !== undefined && (!merchant || !isFactorySlot)
   // An old tab can call a valid new link invalid (e.g. one created on a network added since it loaded).
   const [staleCheck, setStaleCheck] = useState<'pending' | 'current'>('pending')
@@ -208,7 +216,10 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   })
 
   const typedRaw = parseUsdc6(typed)
-  const payAmount = requested ?? (typedRaw && typedRaw > 0n ? typedRaw : undefined)
+  const received = slotBalance === undefined ? undefined : slotBalance + collected
+  const partial = received !== undefined && received > 0n && requested !== undefined && received < requested
+  const due = partial ? requested - received : requested
+  const payAmount = due ?? (typedRaw && typedRaw > 0n ? typedRaw : undefined)
   const insufficient = typeof myBalance === 'bigint' && payAmount !== undefined && myBalance < payAmount
 
   const { writeContract, data: txHash, isPending, error } = useWriteContract()
@@ -218,6 +229,13 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
     requested !== undefined &&
     slotBalance !== undefined &&
     isRequestPaid(requested, slotBalance, collected)
+  const finalBalance = fullyPaid ? slotBalance : requested === undefined ? undefined : requested - collected
+  const belowMinimum = typeof minSweep === 'bigint' && finalBalance !== undefined &&
+    collectionShortfall(finalBalance, minSweep) > 0n
+
+  if (!data && !isError) {
+    return <Card className="text-center">Loading payment request…</Card>
+  }
 
   if (unreachable) {
     return (
@@ -315,7 +333,7 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
                 {formatUsdc6(requested)}{' '}
                 <span className="serial text-[14px] text-ink/80">USDC</span>
               </p>
-              <PaidStamp visible={!!(fullyPaid || sent)} />
+              <PaidStamp visible={fullyPaid} />
             </div>
           )}
 
@@ -406,9 +424,14 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
           </h2>
           <p className="text-sm mt-1 text-ink/80">
             {sent
-              ? 'Arc confirms in under a second — you\u2019re all set.'
-              : 'The merchant has received the full amount.'}
+              ? 'Your USDC transfer to the invoice address is confirmed.'
+              : 'The full invoice amount reached its Arc address. Collection is separate.'}
           </p>
+          {belowMinimum && (
+            <p className="mt-2 text-sm text-ink">
+              No extra payment is due. The payee can top up the slot to reach the collection minimum.
+            </p>
+          )}
           {txHash && (
             <a
               href={buildTxExplorerUrl(chainId, txHash)}
@@ -422,6 +445,18 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
         </Card>
       ) : (
         <Card>
+          {partial && (
+            <p role="alert" className="mb-4 rounded-xl bg-paper p-3 text-sm text-ink">
+              {formatUsdc6(received)} USDC received. <b>{formatUsdc6(requested - received)} USDC still due.</b>{' '}
+              Pay only the remaining balance.
+            </p>
+          )}
+          {belowMinimum && (
+            <p className="mb-4 text-sm text-ink">
+              This payment will leave less than the {formatUsdc6(minSweep)} USDC collection minimum in the slot.
+              The payee can top it up. Do not send extra.
+            </p>
+          )}
           {/* Tab bar — pill segmented control */}
           <div
             className="grid grid-cols-3 gap-0.5 rounded-full p-1 mb-5"
@@ -561,18 +596,19 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
                 <AlertTriangle className="size-4 shrink-0" />
                 <span>
                   Send USDC on {network} (native or token)
-                  {requested !== undefined ? (
-                    <> — exactly <b>{formatUsdc6(requested)} USDC</b></>
+                  {due !== undefined ? (
+                    <> — exactly <b>{formatUsdc6(due)} USDC</b></>
                   ) : null}
-                  . Sent the wrong token or network by mistake? The payee can still recover it.
+                  . Check the network before sending. Recovery isn’t guaranteed.
+                  {!testnet && ' Exchange withdrawals are unverified. Confirm support for Arc USDC transfers to smart contracts first.'}
                 </span>
               </div>
             </div>
           )}
 
-          {slotBalance !== undefined && slotBalance > 0n && !fullyPaid && (
+          {received !== undefined && received > 0n && requested === undefined && (
             <p className="mt-4 text-xs text-center text-ink/80">
-              {formatUsdc6(slotBalance)} USDC received so far
+              {formatUsdc6(received)} USDC received so far
             </p>
           )}
         </Card>

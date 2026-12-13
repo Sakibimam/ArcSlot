@@ -39,7 +39,7 @@ try {
   await m.goto(`${APP_URL}#/app`)
   await connect(m)
   await m.getByLabel(/^amount \(usdc\)$/i).first().fill('1')
-  await m.getByLabel(/what is it for/i).fill(LABEL)
+  await m.getByLabel(/public reference/i).fill(LABEL)
   await m.getByRole('button', { name: /create payment link/i }).click()
   await m.getByText(/payment link ready/i).waitFor({ timeout: 60_000 })
   const slot = (await m.getByTestId('pay-link').textContent()).trim().match(/0x[0-9a-fA-F]{40}$/)[0]

@@ -35,7 +35,7 @@ try {
   await merchant.page.getByRole('button', { name: /network: arc mainnet/i }).waitFor({ timeout: 20_000 })
   await merchant.page.getByRole('note').filter({ hasText: /real USDC/i }).waitFor({ timeout: 20_000 })
   await merchant.page.getByLabel(/amount/i).first().fill(AMOUNT)
-  await merchant.page.getByLabel(/what is it for/i).fill(LABEL)
+  await merchant.page.getByLabel(/public reference/i).fill(LABEL)
   await merchant.page.getByRole('button', { name: /create payment link/i }).click()
   await merchant.page.getByText(/payment link ready/i).waitFor({ timeout: 90_000 })
   const link = (await merchant.page.getByTestId('pay-link').textContent()).trim()

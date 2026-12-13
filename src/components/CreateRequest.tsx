@@ -329,7 +329,7 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
       <Card>
         <h2 className="heading-tight text-[22px] leading-tight text-ink mb-1">Create a payment link</h2>
         <p className="text-sm text-ink/80 mb-5">
-          Get a link and QR code your customer can pay in USDC.
+          Give this invoice its own USDC address on {networkName(chainId)}. No payment memo needed.
         </p>
         <MainnetNote chainId={chainId} className="mb-5" />
         <TestnetNote chainId={chainId} className="mb-5" />
@@ -378,19 +378,29 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
 
             <Field
               id="cr-label"
-              label="What is it for"
-              hint="Shown to your payer. e.g. Invoice #42, Design work"
+              label="Public reference"
+              hint={<span id="reference-hint">Stored publicly on-chain. Use a random code. Keep names, emails and invoice details in your private records.</span>}
               error={labelTooLong ? 'Too long — keep it under 80 bytes' : undefined}
             >
-              <input
-                id="cr-label"
-                maxLength={80}
-                placeholder="Invoice #42"
-                value={label}
-                onChange={(e) => setLabel(e.target.value)}
-                className={inputClass}
-                style={inputStyle()}
-              />
+              <div className="relative">
+                <input
+                  id="cr-label"
+                  aria-describedby={labelTooLong ? undefined : 'reference-hint'}
+                  maxLength={80}
+                  placeholder="e.g. A7B2F9C3"
+                  value={label}
+                  onChange={(e) => setLabel(e.target.value)}
+                  className={`${inputClass} pr-28`}
+                  style={inputStyle(labelTooLong)}
+                />
+                <button
+                  type="button"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded-full bg-ink/5 px-3 py-2 text-xs font-semibold text-ink hover:bg-ink/10"
+                  onClick={() => setLabel(crypto.getRandomValues(new Uint32Array(1))[0].toString(16).padStart(8, '0').toUpperCase())}
+                >
+                  Random code
+                </button>
+              </div>
             </Field>
 
             <Field id="cr-expiry" label="Expires">
@@ -533,7 +543,7 @@ export function CreateRequest({ chainId, vault, onCreated }: CreateRequestProps)
                 <Field
                   id="cr-max-reward"
                   label="Max collector reward (USDC)"
-                  hint="Caps the gas refund a collector can claim; you can always collect yourself for free."
+                  hint="Caps the reward a collector can claim. Collect yourself to pay only network gas."
                   error={
                     maxRewardInvalid
                       ? `Must be at least ${typeof factoryTip === 'bigint' ? formatUsdc6(factoryTip) : '0.002'} USDC`

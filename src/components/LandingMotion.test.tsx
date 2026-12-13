@@ -38,24 +38,25 @@ describe('landing motion', () => {
     it(`the hero frame keeps printing new receipts, each with the next serial (${desktop ? 'desktop morph' : 'phone'})`, () => {
       setEnv({ desktop })
       render(<LandingPage />)
-      expect(screen.getByText(HERO_RECEIPTS[0].item)).toBeInTheDocument()
+      expect(screen.getByText(HERO_RECEIPTS[0].address)).toBeInTheDocument()
       expect(screen.getByText('No. AS 0042')).toBeInTheDocument()
       act(() => { vi.advanceTimersByTime(6_000) })
-      expect(screen.queryByText(HERO_RECEIPTS[0].item)).not.toBeInTheDocument()
-      expect(screen.getByText(HERO_RECEIPTS[1].item)).toBeInTheDocument()
+      expect(screen.queryByText(HERO_RECEIPTS[0].address)).not.toBeInTheDocument()
+      expect(screen.getByText(HERO_RECEIPTS[1].address)).toBeInTheDocument()
       expect(screen.getByText('No. AS 0043')).toBeInTheDocument()
     })
   }
 
-  it('every receipt adds up: you get the amount minus the 0.02 network fee', () => {
-    for (const r of HERO_RECEIPTS) expect(Math.round((r.amount - 0.02) * 100)).toBe(Math.round(r.net * 100))
+  it('equal amounts are distinguished by invoice address', () => {
+    expect(HERO_RECEIPTS[0].amount).toBe(HERO_RECEIPTS[1].amount)
+    expect(new Set(HERO_RECEIPTS.map(r => r.address)).size).toBe(HERO_RECEIPTS.length)
   })
 
   it('with reduced motion the hero receipt stays put', () => {
     setEnv({ reduced: true, desktop: true })
     render(<LandingPage />)
     act(() => { vi.advanceTimersByTime(20_000) })
-    expect(screen.getByText(HERO_RECEIPTS[0].item)).toBeInTheDocument()
+    expect(screen.getByText(HERO_RECEIPTS[0].address)).toBeInTheDocument()
     expect(screen.getByText('No. AS 0042')).toBeInTheDocument()
   })
 

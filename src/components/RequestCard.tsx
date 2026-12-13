@@ -4,17 +4,19 @@ import { erc20Abi } from 'viem'
 import { ArrowDownToLine, ChevronDown, ExternalLink, Share2, ShieldAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { SLOT_ABI } from '@/lib/abis'
-import { type SupportedChainId, USDC_ADDRESS, shortAddr } from '@/lib/chains'
+import { type SupportedChainId, USDC_ADDRESS, networkName, shortAddr } from '@/lib/chains'
 import {
   type ReceiptData,
   type StoredSlot,
+  availableBalance,
   canCollect,
+  collectionShortfall,
   decodeSweepReceipt,
   deriveRequestStatus,
   formatUsdc6,
 } from '@/lib/slot-logic'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
-import { Button, StatusPill } from './ui'
+import { Button, CopyButton, StatusPill } from './ui'
 import { ShareSheet } from './ShareSheet'
 import { RecoverPanel } from './RecoverPanel'
 
@@ -35,12 +37,13 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
       { address: addr, abi: SLOT_ABI, functionName: 'minSweep', chainId },
       { address: USDC_ADDRESS, abi: erc20Abi, functionName: 'balanceOf', args: [addr], chainId },
       { address: addr, abi: SLOT_ABI, functionName: 'totalCollected', chainId },
+      { address: addr, abi: SLOT_ABI, functionName: 'heldFees', chainId },
     ],
     query: { refetchInterval: 5_000 },
   })
   const quarantined = data?.[0]?.result
   const minSweep = data?.[1]?.result
-  const balance = data?.[2]?.result
+  const balance = availableBalance(data?.[2]?.result, data?.[4]?.result)
   const collected = data?.[3]?.result
   const status = deriveRequestStatus({ loading: isLoading, quarantined, balance, minSweep, receipt, amount, collected })
   const collectable = canCollect(status, balance, minSweep)
@@ -65,7 +68,13 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
     void refetch()
   }, [isSuccess, sweepHash, sweepReceipt, address, onSwept, refetch])
 
-  const received = balance ?? 0n
+  const received = (balance ?? 0n) + (collected ?? 0n)
+  const showProgress = amount !== undefined && balance !== undefined && collected !== undefined && received > 0n
+  const due = showProgress && amount > received ? amount - received : 0n
+  const warnBeforeCollect = collectable && minSweep !== undefined && due > 0n && due < minSweep
+  const topUp = showProgress && minSweep !== undefined && status !== 'on-hold'
+    ? collectionShortfall(balance + due, minSweep)
+    : 0n
 
   // ── Compact ledger row ────────────────────────────────────────────────────────
   return (
@@ -88,7 +97,7 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
         </div>
 
         {/* Right: status badge + amount */}
-        <div className="flex flex-col items-end gap-1 shrink-0">
+        <div className="flex max-w-[60%] flex-col items-end gap-1 text-right break-words">
           <StatusPill status={status} />
           {/* Amount display — varies by state */}
           {status === 'collected' && receipt ? (
@@ -114,6 +123,17 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
           )}
         </div>
       </div>
+
+      {showProgress && (
+        <div className="mb-3 rounded-xl bg-paper px-3 py-2 text-sm tabular text-ink">
+          <div className="flex flex-wrap justify-between gap-x-2">
+            <span>{received >= amount ? 'Paid in full' : `${formatUsdc6(amount - received)} USDC still due`}</span>
+            {balance > 0n && <span className="text-ink/75">{formatUsdc6(balance)} USDC in slot</span>}
+          </div>
+          <progress className="mt-2 block h-1.5 w-full accent-paid" aria-label="Invoice paid"
+            value={Number(received > amount ? amount : received)} max={Number(amount)} />
+        </div>
+      )}
 
       {/* "You received" line — only when collected with receipt */}
       {status === 'collected' && receipt && (
@@ -146,8 +166,25 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
         </div>
       )}
 
-      {/* Below-minimum hint */}
-      {!collectable && received > 0n && minSweep !== undefined && received < minSweep && (
+      {warnBeforeCollect && (
+        <p role="alert" className="mb-3 rounded-xl bg-paper p-3 text-sm text-ink">
+          Wait for the final {formatUsdc6(due)} USDC before collecting. If you collect now,
+          that payment alone will be below the {formatUsdc6(minSweep)} USDC collection minimum.
+        </p>
+      )}
+      {topUp > 0n && minSweep !== undefined ? (
+        <div className="mb-3 rounded-xl bg-paper p-3 text-sm text-ink">
+          <p>
+            Collection requires {formatUsdc6(minSweep)} USDC in the slot.{' '}
+            {due > 0n ? 'Wait for the final payment, then add' : 'The payer owes nothing. Add'}{' '}
+            {formatUsdc6(topUp)} USDC from your own wallet on {networkName(chainId)} to
+            this invoice address. Network costs and collection fees may apply.
+          </p>
+          {due === 0n && (
+            <CopyButton text={address} label="Copy invoice address" className="mt-2 text-sm" />
+          )}
+        </div>
+      ) : !collectable && balance !== undefined && balance > 0n && minSweep !== undefined && balance < minSweep && (
         <p className="pb-1 text-xs text-ink/80">
           You can collect from {formatUsdc6(minSweep)} USDC.
         </p>

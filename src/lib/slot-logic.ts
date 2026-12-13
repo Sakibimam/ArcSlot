@@ -55,6 +55,18 @@ export function deriveRequestStatus(
 
 const COLLECTED_MARKER: ReceiptData = { gross: 0n, net: 0n, fee: 0n, reimbursement: 0n, sweeper: '', txHash: '' }
 
+/** Withheld platform fees are still in the slot but already in totalCollected. */
+export function availableBalance(balance: unknown, heldFees: unknown): bigint | undefined {
+  if (typeof balance !== 'bigint') return undefined
+  const held = typeof heldFees === 'bigint' ? heldFees : 0n
+  return balance >= held ? balance - held : undefined
+}
+
+/** Only the usable funds left in the slot count towards the next sweep. */
+export function collectionShortfall(balance: bigint, minSweep: bigint): bigint {
+  return balance > 0n && balance < minSweep ? minSweep - balance : 0n
+}
+
 /** Paid once what's waiting plus what was already collected covers the amount. */
 export function isRequestPaid(amount: bigint | undefined, balance: bigint, collected: bigint): boolean {
   const total = balance + collected
@@ -157,9 +169,9 @@ export interface StoredSlot {
   address: string
   chainId: number
   receipt?: ReceiptData
-  /** Human label ("Invoice #42") — on-chain only its hash is stored. */
+  /** Public label for on-chain requests. */
   label?: string
-  /** Requested amount (6-dec). Off-chain; the contract accepts any amount. */
+  /** Requested amount (6-dec). The contract accepts partial transfers. */
   amount?: bigint
   createdAt?: number
   /** Amount, label and expiry are stored on-chain (SlotFactory.createRequest). */
