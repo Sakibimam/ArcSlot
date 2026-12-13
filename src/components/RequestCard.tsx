@@ -4,18 +4,19 @@ import { erc20Abi } from 'viem'
 import { ArrowDownToLine, ChevronDown, ExternalLink, Share2, ShieldAlert } from 'lucide-react'
 import { toast } from 'sonner'
 import { SLOT_ABI } from '@/lib/abis'
-import { type SupportedChainId, USDC_ADDRESS, shortAddr } from '@/lib/chains'
+import { type SupportedChainId, USDC_ADDRESS, networkName, shortAddr } from '@/lib/chains'
 import {
   type ReceiptData,
   type StoredSlot,
   availableBalance,
   canCollect,
+  collectionShortfall,
   decodeSweepReceipt,
   deriveRequestStatus,
   formatUsdc6,
 } from '@/lib/slot-logic'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
-import { Button, StatusPill } from './ui'
+import { Button, CopyButton, StatusPill } from './ui'
 import { ShareSheet } from './ShareSheet'
 import { RecoverPanel } from './RecoverPanel'
 
@@ -69,6 +70,11 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
 
   const received = (balance ?? 0n) + (collected ?? 0n)
   const showProgress = amount !== undefined && balance !== undefined && collected !== undefined && received > 0n
+  const due = showProgress && amount > received ? amount - received : 0n
+  const warnBeforeCollect = collectable && minSweep !== undefined && due > 0n && due < minSweep
+  const topUp = showProgress && minSweep !== undefined && status !== 'on-hold'
+    ? collectionShortfall(balance + due, minSweep)
+    : 0n
 
   // ── Compact ledger row ────────────────────────────────────────────────────────
   return (
@@ -160,8 +166,25 @@ export function RequestCard({ request, onSwept }: RequestCardProps) {
         </div>
       )}
 
-      {/* Below-minimum hint */}
-      {!collectable && balance !== undefined && balance > 0n && minSweep !== undefined && balance < minSweep && (
+      {warnBeforeCollect && (
+        <p role="alert" className="mb-3 rounded-xl bg-paper p-3 text-sm text-ink">
+          Wait for the final {formatUsdc6(due)} USDC before collecting. If you collect now,
+          that payment alone will be below the {formatUsdc6(minSweep)} USDC collection minimum.
+        </p>
+      )}
+      {topUp > 0n && minSweep !== undefined ? (
+        <div className="mb-3 rounded-xl bg-paper p-3 text-sm text-ink">
+          <p>
+            Collection requires {formatUsdc6(minSweep)} USDC in the slot.{' '}
+            {due > 0n ? 'Wait for the final payment, then add' : 'The payer owes nothing. Add'}{' '}
+            {formatUsdc6(topUp)} USDC from your own wallet on {networkName(chainId)} to
+            this invoice address. Network costs and collection fees may apply.
+          </p>
+          {due === 0n && (
+            <CopyButton text={address} label="Copy invoice address" className="mt-2 text-sm" />
+          )}
+        </div>
+      ) : !collectable && balance !== undefined && balance > 0n && minSweep !== undefined && balance < minSweep && (
         <p className="pb-1 text-xs text-ink/80">
           You can collect from {formatUsdc6(minSweep)} USDC.
         </p>

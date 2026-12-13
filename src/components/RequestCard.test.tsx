@@ -56,6 +56,45 @@ describe('RequestCard', () => {
     expect(screen.getByText(/collect from 0\.10 USDC/i)).toBeInTheDocument()
   })
 
+  it('warns before a partial collection would strand the final installment', () => {
+    reads({ balance: 950_000n })
+    render(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.getByRole('alert')).toHaveTextContent(/wait for the final 0\.05 USDC.*0\.10 USDC/i)
+    expect(collectBtn()).toBeEnabled()
+  })
+
+  it('does not warn for a remainder exactly at the slot minimum', () => {
+    reads({ balance: 800_000n, minSweep: 200_000n })
+    render(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(collectBtn()).toBeEnabled()
+  })
+
+  it('offers a merchant top-up only after payment, excluding held fees and any excess received', () => {
+    reads({ balance: 10_000n, heldFees: 10_000n, collected: 950_000n })
+    const { rerender } = render(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.getByText(/wait for the final payment, then add 0\.05 USDC/i)).toBeInTheDocument()
+    expect(screen.queryByText('Copy invoice address')).not.toBeInTheDocument()
+
+    reads({ balance: 70_000n, heldFees: 10_000n, collected: 950_000n })
+    rerender(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.getByText(/payer owes nothing.*0\.04 USDC from your own wallet on Arc Testnet/i)).toBeInTheDocument()
+    noCollectBtn()
+    const writeText = vi.fn().mockResolvedValue(undefined)
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Copy invoice address' }))
+      expect(writeText).toHaveBeenCalledWith(SLOT)
+      expect(wagmiState.writeContract).not.toHaveBeenCalled()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+    reads({ balance: 110_000n, heldFees: 10_000n, collected: 950_000n })
+    rerender(<RequestCard request={request} onSwept={vi.fn()} />)
+    expect(screen.queryByText('Copy invoice address')).not.toBeInTheDocument()
+    expect(collectBtn()).toBeEnabled()
+  })
+
   it('marks a fully paid request and collects via sweep()', () => {
     reads({ balance: 1_000_000n })
     render(<RequestCard request={request} onSwept={vi.fn()} />)

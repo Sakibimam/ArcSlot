@@ -21,7 +21,7 @@ import {
   SLOT_VAULT_IMPL, TESTNET_FAUCET_URL, USDC_ADDRESS,
   networkName, shortAddr,
 } from '@/lib/chains'
-import { availableBalance, formatUsdc6, isMinimalProxyTo, isRequestPaid, parseUsdc6, requestTrust, sanitizeLabel } from '@/lib/slot-logic'
+import { availableBalance, collectionShortfall, formatUsdc6, isMinimalProxyTo, isRequestPaid, parseUsdc6, requestTrust, sanitizeLabel } from '@/lib/slot-logic'
 import { buildAddressExplorerUrl, buildTxExplorerUrl } from '@/onchain-facts'
 import { Button, Card, CopyButton, Field, NetworkBadge, inputClass, inputStyle } from './ui'
 import { CrossChainPay } from './CrossChainPay'
@@ -105,6 +105,7 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
       { address: f.factory, abi: SLOT_FACTORY_ABI, functionName: 'requestOf', args: [addr], chainId },
     ]),
     { address: addr, abi: SLOT_ABI, functionName: 'heldFees', chainId },
+    { address: addr, abi: SLOT_ABI, functionName: 'minSweep', chainId },
   ]
   const { data, isError, isLoading, refetch } = useReadContracts({
     contracts,
@@ -127,6 +128,7 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   })
   const merchant = data?.[0]?.result as string | undefined
   const slotBalance = availableBalance(data?.[1]?.result, data?.[heldIndex]?.result)
+  const minSweep = data?.[heldIndex + 1]?.result
   const collectedRaw = data?.[2]?.result
   const collected = typeof collectedRaw === 'bigint' ? collectedRaw : 0n
   const resolved = factoryFromIsSlotReads(
@@ -149,7 +151,7 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
   const merchantUnknown = isFactorySlot && failed(data?.[0])
   const invoiceUnknown = isFactorySlot && (
     slotBalance === undefined || failed(data?.[4 + resolvedIdx * 2]) ||
-    (resolved.version === 'v10' && (typeof collectedRaw !== 'bigint' || failed(data?.[heldIndex])))
+    (resolved.version === 'v10' && (typeof collectedRaw !== 'bigint' || failed(data?.[heldIndex]) || failed(data?.[heldIndex + 1])))
   )
   const unreachable = (isError && data === undefined) || factoryUnknown || merchantUnknown || invoiceUnknown
   const invalid = !unreachable && !isLoading && data !== undefined && (!merchant || !isFactorySlot)
@@ -227,6 +229,9 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
     requested !== undefined &&
     slotBalance !== undefined &&
     isRequestPaid(requested, slotBalance, collected)
+  const finalBalance = fullyPaid ? slotBalance : requested === undefined ? undefined : requested - collected
+  const belowMinimum = typeof minSweep === 'bigint' && finalBalance !== undefined &&
+    collectionShortfall(finalBalance, minSweep) > 0n
 
   if (!data && !isError) {
     return <Card className="text-center">Loading payment request…</Card>
@@ -422,6 +427,11 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
               ? 'Your USDC transfer to the invoice address is confirmed.'
               : 'The full invoice amount reached its Arc address. Collection is separate.'}
           </p>
+          {belowMinimum && (
+            <p className="mt-2 text-sm text-ink">
+              No extra payment is due. The payee can top up the slot to reach the collection minimum.
+            </p>
+          )}
           {txHash && (
             <a
               href={buildTxExplorerUrl(chainId, txHash)}
@@ -439,6 +449,12 @@ export function PayPage({ chainId, slot, amount: linkAmount, label: linkLabel }:
             <p role="alert" className="mb-4 rounded-xl bg-paper p-3 text-sm text-ink">
               {formatUsdc6(received)} USDC received. <b>{formatUsdc6(requested - received)} USDC still due.</b>{' '}
               Pay only the remaining balance.
+            </p>
+          )}
+          {belowMinimum && (
+            <p className="mb-4 text-sm text-ink">
+              This payment will leave less than the {formatUsdc6(minSweep)} USDC collection minimum in the slot.
+              The payee can top it up. Do not send extra.
             </p>
           )}
           {/* Tab bar — pill segmented control */}

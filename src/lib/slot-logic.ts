@@ -62,6 +62,11 @@ export function availableBalance(balance: unknown, heldFees: unknown): bigint | 
   return balance >= held ? balance - held : undefined
 }
 
+/** Only the usable funds left in the slot count towards the next sweep. */
+export function collectionShortfall(balance: bigint, minSweep: bigint): bigint {
+  return balance > 0n && balance < minSweep ? minSweep - balance : 0n
+}
+
 /** Paid once what's waiting plus what was already collected covers the amount. */
 export function isRequestPaid(amount: bigint | undefined, balance: bigint, collected: bigint): boolean {
   const total = balance + collected

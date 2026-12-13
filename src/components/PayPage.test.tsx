@@ -21,7 +21,7 @@ const ME = '0x1111111111111111111111111111111111111111'
 const USDC = '0x3600000000000000000000000000000000000000'
 
 type ChainRequest = { exists: boolean; creator: string; merchant: string; amount: bigint; createdAt: bigint; expiresAt: bigint; label: string }
-function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, heldFees = 0n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false, candidates = 6 } = {}) {
+function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collected = 0n, heldFees = 0n, minSweep = 100_000n, request = undefined as ChainRequest | undefined, isSlot = true, legacySlot = false, candidates = 6 } = {}) {
   // Layout: merchant, balance, totalCollected, then (isSlot, requestOf) per
   // factory candidate; the request lives under the first factory that claims it.
   const mine = (i: number) => (i === 0 ? isSlot : legacySlot && i === 1)
@@ -31,7 +31,7 @@ function slotReads({ balance = 0n, merchant = MERCHANT, isError = false, collect
   ])
   wagmiState.readContracts = {
     isLoading: false, isError,
-    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, ...pairs.flat(), { result: heldFees }],
+    data: isError ? undefined : [{ result: merchant }, { result: balance }, { result: collected }, ...pairs.flat(), { result: heldFees }, { result: minSweep }],
   }
 }
 /** Make MERCHANT a genuine SlotVault clone on-chain. */
@@ -557,5 +557,26 @@ describe('PayPage — v8 hardening', () => {
     render(<PayPage {...props} />)
     expect(screen.getByText(/can.t reach arc right now/i)).toBeInTheDocument()
     expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('keeps the final payment exact and leaves any collection top-up to the payee', () => {
+    wagmiState.account = { address: ME, chainId: 5042002 }
+    const request = chainRequest({ amount: 1_000_000n })
+    slotReads({ request, collected: 950_000n })
+    const { rerender } = render(<PayPage {...props} />)
+    expect(screen.getByText(/0\.10 USDC collection minimum.*do not send extra/i)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /pay 0\.05 USDC/i }))
+    expect(wagmiState.writeContract).toHaveBeenCalledWith(expect.objectContaining({ args: [SLOT, 50_000n] }))
+    slotReads({ request, collected: 950_000n, balance: 50_000n })
+    rerender(<PayPage {...props} />)
+    expect(screen.getByText(/no extra payment is due/i)).toBeInTheDocument()
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument()
+  })
+
+  it('counts usable funds in the slot toward the minimum, not just the last installment', () => {
+    slotReads({ balance: 100_000n, collected: 1_350_000n, minSweep: 150_000n })
+    render(<PayPage {...props} />)
+    expect(screen.getByText('0.05 USDC still due.')).toBeInTheDocument()
+    expect(screen.queryByText(/do not send extra/i)).not.toBeInTheDocument()
   })
 })
