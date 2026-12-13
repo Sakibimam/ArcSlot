@@ -91,7 +91,7 @@ export const DOCS: DocSection[] = [
     group: 'Get started',
     summary: 'What your customer sees, and the three ways to pay.',
     blocks: [
-      { type: 'p', text: 'The payment page reads the amount, description and payee from the contract, not from the link. It shows **Verified request** only when the payee (or the owner of the payee\'s vault) created the request; otherwise it warns.' },
+      { type: 'p', text: 'For an on-chain request, the payment page reads the amount, public reference and payee from the contract. **Created by the payee’s own wallet** means the payee or the owner of the payee’s vault created the request. It does not verify anyone’s identity.' },
       { type: 'table', head: ['Method', 'Needs', 'Best for'], rows: [
         ['**Pay with wallet**', 'A wallet on Arc with USDC', 'One click, about a second to confirm'],
         ['**Send manually**', 'A wallet that can transfer USDC to a contract on Arc', 'Using an address or QR code without connecting a wallet'],
